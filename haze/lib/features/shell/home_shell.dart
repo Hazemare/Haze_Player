@@ -13,24 +13,19 @@ class _TabSpec {
   final IconData activeIcon;
 }
 
+/// v2 的 Tab 只有首页与搜索：设置/关于进抽屉，浏览从首页进，
+/// 视频不再有独立入口（视频只从浏览与系统调用进来）。
 const List<_TabSpec> _tabs = <_TabSpec>[
-  _TabSpec(label: '视频', icon: Icons.video_library_outlined, activeIcon: Icons.video_library_rounded),
-  _TabSpec(label: '音乐', icon: Icons.library_music_outlined, activeIcon: Icons.library_music_rounded),
-  _TabSpec(label: '列表', icon: Icons.queue_music_outlined, activeIcon: Icons.queue_music_rounded),
-  _TabSpec(label: '浏览', icon: Icons.folder_outlined, activeIcon: Icons.folder_rounded),
-  _TabSpec(label: '设置', icon: Icons.settings_outlined, activeIcon: Icons.settings_rounded),
+  _TabSpec(label: '首页', icon: Icons.home_outlined, activeIcon: Icons.home_rounded),
+  _TabSpec(label: '搜索', icon: Icons.search_rounded, activeIcon: Icons.search_rounded),
 ];
 
-/// 应用外壳：内容区 + 底部玻璃 Tab 栏。
-///
-/// 迷你播放条还没接上，等播放控制器就位后插在 [bottomNavigationBar] 的 Column 里。
 class HomeShell extends StatelessWidget {
   const HomeShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   void _onTap(int index) {
-    // 再次点击当前 Tab 时回到该分支的根页面，与 iOS 行为一致。
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,
@@ -40,7 +35,7 @@ class HomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
-    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final double bottomInset = MediaQuery.viewPaddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: haze.background,
@@ -53,7 +48,9 @@ class HomeShell extends StatelessWidget {
             blur: 32,
             border: BorderSide(color: haze.separator, width: 0.5),
             child: Padding(
-              padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset - 4 : HazeSpacing.sm),
+              padding: EdgeInsets.only(
+                bottom: bottomInset > 0 ? bottomInset - 4 : HazeSpacing.sm,
+              ),
               child: SizedBox(
                 height: 52,
                 child: Row(
@@ -88,7 +85,7 @@ class _TabButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
     final type = HazeType.of(context);
-    final color = selected ? haze.accent : haze.labelTertiary;
+    final Color color = selected ? haze.accent : haze.labelTertiary;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -96,15 +93,7 @@ class _TabButton extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          AnimatedSwitcher(
-            duration: HazeDuration.fast,
-            child: Icon(
-              selected ? spec.activeIcon : spec.icon,
-              key: ValueKey<bool>(selected),
-              size: 24,
-              color: color,
-            ),
-          ),
+          Icon(selected ? spec.activeIcon : spec.icon, size: 23, color: color),
           const SizedBox(height: 3),
           Text(
             spec.label,
