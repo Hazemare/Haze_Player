@@ -12,6 +12,14 @@ import '../models/media_entry.dart';
 
 enum MediaSortOrder { recent, title, size, duration }
 
+/// 播放列表里的一条：列表关系 + 媒体本体。
+class PlaylistEntry {
+  const PlaylistEntry({required this.link, required this.media});
+
+  final PlaylistItem link;
+  final MediaEntry media;
+}
+
 /// 媒体条目查询。
 ///
 /// 所有列表都走同一套 join（媒体 + 库 + 来源 + 进度），这样"带进度显示"这件事
@@ -114,6 +122,33 @@ class MediaRepository {
     final List<TypedResult> rows = await q.get();
     if (rows.isEmpty) return null;
     return _map(rows.first);
+  }
+
+  /// 播放列表内容，按 position 排序。返回条目本身（含 [PlaylistItem.id]），
+  /// 因为删除与拖拽排序都需要那个 id，而不只是媒体 id。
+  Stream<List<PlaylistEntry>> watchPlaylistEntries(String playlistId) {
+    final JoinedSelectStatement<HasResultSet, dynamic> q =
+        _db.select(_db.playlistItems).join(<Join<HasResultSet, dynamic>>[
+      innerJoin(_db.mediaItems, _db.mediaItems.id.equalsExp(_db.playlistItems.mediaId)),
+      innerJoin(_db.libraries, _db.libraries.id.equalsExp(_db.mediaItems.libraryId)),
+      innerJoin(_db.sources, _db.sources.id.equalsExp(_db.libraries.sourceId)),
+      leftOuterJoin(
+        _db.progressEntries,
+        _db.progressEntries.mediaId.equalsExp(_db.mediaItems.id),
+      ),
+    ])
+          ..where(_db.playlistItems.playlistId.equals(playlistId))
+          ..orderBy(<OrderingTerm>[OrderingTerm.asc(_db.playlistItems.position)]);
+
+    return q.watch().map((List<TypedResult> rows) {
+      return <PlaylistEntry>[
+        for (final TypedResult row in rows)
+          PlaylistEntry(
+            link: row.readTable(_db.playlistItems),
+            media: _map(row),
+          ),
+      ];
+    });
   }
 
   /// 同一专辑下的曲目，按碟号 / 音轨号排序。

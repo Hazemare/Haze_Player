@@ -16,6 +16,7 @@ import '../../design/components.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../domain/enums.dart';
 import '../../player/playback_controller.dart';
 import '../../player/player_engine.dart';
 
@@ -132,12 +133,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
         body: Stack(
           children: <Widget>[
             Positioned.fill(
-              child: Video(
-                controller: controller,
-                controls: (VideoState s) => const SizedBox.shrink(),
-                fit: BoxFit.contain,
-                fill: Colors.black,
-              ),
+              child: entry.kind == MediaKind.audio
+                  ? _AudioStage(title: entry.title, subtitle: entry.artistName)
+                  : Video(
+                      controller: controller,
+                      controls: (VideoState s) => const SizedBox.shrink(),
+                      fit: BoxFit.contain,
+                      fill: Colors.black,
+                    ),
             ),
 
             // 手势层在最底下那层画面之上、控制层之下。
@@ -184,8 +187,76 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
   }
 }
 
-// ------------------------------------------------------------------ 手势
+/// 音频播放时的舞台：没有画面，用封面位与标题填满，避免一大片黑色。
+class _AudioStage extends StatelessWidget {
+  const _AudioStage({required this.title, required this.subtitle});
 
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final haze = HazeColors.of(context);
+    final type = HazeType.of(context);
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0xFF17171C), Color(0xFF08080A)],
+        ),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 200,
+              height: 200,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(HazeRadius.lg),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    haze.accent.withValues(alpha: 0.55),
+                    haze.accent.withValues(alpha: 0.12),
+                  ],
+                ),
+              ),
+              child: Icon(
+                Icons.music_note_rounded,
+                size: 64,
+                color: Colors.white.withValues(alpha: 0.32),
+              ),
+            ),
+            const SizedBox(height: HazeSpacing.xl),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xxl),
+              child: Column(
+                children: <Widget>[
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.title3,
+                  ),
+                  if (subtitle.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: HazeSpacing.xs),
+                    Text(subtitle, style: type.subheadline),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ 手势
 class _GestureLayer extends StatefulWidget {
   const _GestureLayer({
     required this.onTap,
