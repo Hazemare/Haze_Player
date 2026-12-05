@@ -85,25 +85,35 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(HazeSpacing.sm, HazeSpacing.sm, HazeSpacing.lg, 0),
+                padding: const EdgeInsets.fromLTRB(HazeSpacing.md, HazeSpacing.sm, HazeSpacing.lg, 0),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
                     PressableScale(
                       onTap: _toggleDrawer,
                       scale: 0.9,
                       child: SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: AnimatedIcon(
-                          icon: AnimatedIcons.menu_arrow,
-                          progress: _menuController,
-                          color: haze.label,
-                          size: 24,
+                        width: 40,
+                        height: 40,
+                        child: Center(
+                          child: AnimatedIcon(
+                            icon: AnimatedIcons.menu_arrow,
+                            progress: _menuController,
+                            color: haze.label,
+                            size: 24,
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: HazeSpacing.xs),
-                    Expanded(child: Text('Haze', style: type.title2)),
+                    const SizedBox(width: HazeSpacing.sm),
+                    Expanded(
+                      child: Padding(
+                        // 光学校正：图标是几何中心，文字是视觉基线，
+                        // 两者直接居中对齐时标题看起来会比图标略低。
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text('Haze', style: type.title2),
+                      ),
+                    ),
                   ],
                 ),
               ),
