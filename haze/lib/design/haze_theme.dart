@@ -3,6 +3,30 @@ import 'package:material_ui/material_ui.dart';
 
 import 'haze_colors.dart';
 
+/// 字体策略。
+///
+/// **主字体必须显式指定，不能留给系统默认。** 实测在 HyperOS 上把系统字体换成楷体后，
+/// Flutter 的中文全部变成楷体：因为系统默认字体本身含有中文字形，Skia 根本不会走到
+/// `fontFamilyFallback` 那一步——fallback 只在**主字体缺字**时才生效。
+///
+/// 这里把主字体钉到 Android 的 `sans-serif` 族，并保留一条无衬线链兜底，
+/// 让 App 的观感不被用户的系统字体选择带偏。
+abstract final class HazeFonts {
+  /// 主字体族。Android 的 fonts.xml 里 "sans-serif" 是必定存在的通用无衬线族。
+  static const String primary = 'sans-serif';
+
+  static const List<String> cjkFallback = <String>[
+    'MiSans',
+    'MiSans VF',
+    'HarmonyOS Sans SC',
+    'Noto Sans CJK SC',
+    'Noto Sans SC',
+    'Source Han Sans SC',
+    'Droid Sans Fallback',
+    'sans-serif',
+  ];
+}
+
 /// iOS 语义字号与字重。
 ///
 /// 用 [ThemeExtension] 而不是 Material 的 `displayLarge/bodyMedium` 那套命名，
@@ -51,6 +75,8 @@ class HazeType extends ThemeExtension<HazeType> {
           height: height,
           letterSpacing: spacing,
           color: color,
+          fontFamily: HazeFonts.primary,
+          fontFamilyFallback: HazeFonts.cjkFallback,
         );
     return HazeType(
       largeTitle: s(34, FontWeight.w700, spacing: -0.6),
@@ -145,6 +171,8 @@ abstract final class HazeTheme {
       scaffoldBackgroundColor: c.background,
       canvasColor: c.background,
       dividerColor: c.separator,
+      fontFamily: HazeFonts.primary,
+      fontFamilyFallback: HazeFonts.cjkFallback,
       // iOS 没有水波纹：所有点击反馈都靠自身缩放/变暗，Material 的 splash 一律关掉。
       splashFactory: NoSplash.splashFactory,
       splashColor: Colors.transparent,

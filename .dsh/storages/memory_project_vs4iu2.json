@@ -1,0 +1,42 @@
+{
+  "unit": {
+    "name": "memory_project_vs4iu2",
+    "version": 1
+  },
+  "global": null,
+  "tables": {
+    "blocks": {
+      "51e8bb89-1cdf-476e-8903-71add21557a7": {
+        "namespace": "project",
+        "status": "approved",
+        "injected": false,
+        "source": "agent",
+        "content": "Haze 播放器（D:\\AI\\APP\\haze，包名 com.hazemare.pureplayer）在本机 Flutter 3.50.1 / AGP 9.3.1 / Gradle 9.5.0 下的硬约束，实测得来：\n\n① **compileSdk 必须是 37 + compileSdkMinor = 0**。permission_handler 13.x 的 AAR 元数据强制要求 compileSdk ≥ 37，本机 android-37 的实际目录名是 `android-37.0`，只写 `compileSdk = 37` 会找不到平台。Flutter 模板默认 36，直接改 build.gradle.kts 这两个值。\n\n② **`package:flutter/material.dart` 在 3.47 起已废弃**，Flutter 3.50 模板改用 `material_ui 1.12.x` + `cupertino_ui`。`CupertinoPageTransitionsBuilder` 现在在 cupertino_ui 里；`GlobalMaterialLocalizations` 用 material_ui 的、`GlobalWidgetsLocalizations` 仍来自 flutter_localizations、`GlobalCupertinoLocalizations` 用 cupertino_ui 的——三者混着用会报 ambiguous_import。\n\n③ **本地文件夹导入不能用 file_picker 返回的路径**：Android 11+ 分区存储下 `/storage/emulated/0/...` 用 dart:io File 读不到。正解是自己在 MainActivity 里走 ACTION_OPEN_DOCUMENT_TREE + takePersistableUriPermission + DocumentsContract 查询，再把 ParcelFileDescriptor.detachFd() 的 fd 交给 mpv 读 `/proc/self/fd/N`（同进程，seek 由内核处理，不需要代理文件）。\n\n④ **pub 上没有可用的 SMB Dart 包**（smb2/dart_smb/flutter_smb_client/smb 全 404，只有 smb_connect 0.0.9）。SMB 只能 Kotlin + smbj 走平台通道。DLNA 投屏（DMR）也没有现成包，upnp2 只覆盖发现与 ContentDirectory。`flutter_cast_framework` 要求 Dart <3.0，Dart 3.14 装不上。`palette_generator`、`video_thumbnail`、`flutter_staggered_grid_view` 同样因 SDK 约束不可用。\n\n⑤ **实测体积**：media_kit(libmpv) 单独 arm64 release 27.3 MB；加上 drift/sqlite3/audio_service 等全套后 36.3 MB。libmpv.so 本身约 11.8 MB。\n\n⑥ 门禁命令：`flutter analyze` 与 `flutter build apk --release --split-per-abi` 均需在危险全权限下跑（要写 D:\\Dev）。\n\n坑：**绝不能**用 PowerShell `Get-Content -Raw` + `Set-Content` 改本工程的 .dart 文件——PS 5.1 按 GBK 读 UTF-8，中文会全部损坏成乱码、草稿文件报几十个 unterminated string literal。改文件只用 edit/write 工具。",
+        "keywords": [
+          "haze",
+          "com.hazemare.pureplayer",
+          "compilesdk 37",
+          "compilesdkminor",
+          "android-37.0",
+          "permission_handler 13",
+          "material_ui",
+          "cupertino_ui",
+          "flutter material 废弃",
+          "saf 导入",
+          "action_open_document_tree",
+          "detachfd",
+          "proc self fd",
+          "media_kit 体积",
+          "smb dart 包不存在",
+          "smbj",
+          "dlna 投屏",
+          "flutter_cast_framework",
+          "powershell 改 dart 文件乱码",
+          "flutter 3.50"
+        ],
+        "createdAt": 1796476786222,
+        "updatedAt": 1796476786222
+      }
+    }
+  }
+}
