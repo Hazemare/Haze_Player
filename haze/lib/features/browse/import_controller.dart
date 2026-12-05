@@ -1,0 +1,151 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/db/db_provider.dart';
+import '../../data/models/media_entry.dart';
+import '../../data/repo/media_repo.dart';
+import '../../platform/storage_channel.dart';
+import '../../source/local/folder_scanner.dart';
+import '../../domain/enums.dart';
+
+/// 导入流程的状态机。
+@immutable
+class ImportState {
+  const ImportState({
+    this.running = false,
+    this.picking = false,
+    this.libraryName,
+    this.scannedDirectories = 0,
+    this.filesSeen = 0,
+    this.mediaFound = 0,
+    this.written = 0,
+    this.finished = false,
+    this.cancelled = false,
+    this.error,
+  });
+
+  final bool running;
+  final bool picking;
+  final String? libraryName;
+  final int scannedDirectories;
+  final int filesSeen;
+  final int mediaFound;
+  final int written;
+  final bool finished;
+  final bool cancelled;
+  final String? error;
+
+  ImportState copyWith({
+    bool? running,
+    bool? picking,
+    String? libraryName,
+    int? scannedDirectories,
+    int? filesSeen,
+    int? mediaFound,
+    int? written,
+    bool? finished,
+    bool? cancelled,
+    String? error,
+    bool clearError = false,
+  }) {
+    return ImportState(
+      running: running ?? this.running,
+      picking: picking ?? this.picking,
+      libraryName: libraryName ?? this.libraryName,
+      scannedDirectories: scannedDirectories ?? this.scannedDirectories,
+      filesSeen: filesSeen ?? this.filesSeen,
+      mediaFound: mediaFound ?? this.mediaFound,
+      written: written ?? this.written,
+      finished: finished ?? this.finished,
+      cancelled: cancelled ?? this.cancelled,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+/// 驱动"选文件夹 → 建库 → 递归扫描 → 入库"这条链路。
+class ImportController extends Notifier<ImportState> {
+  bool _cancelRequested = false;
+
+  @override
+  ImportState build() => const ImportState();
+
+  void cancel() {
+    if (state.running) {
+      _cancelRequested = true;
+      state = state.copyWith(cancelled: true);
+    }
+  }
+
+  /// 选择文件夹并扫描。返回新库；用户取消则返回 null。
+  Future<LibraryView?> pickAndImport() async {
+    if (state.running) return null;
+
+    state = const ImportState(picking: true);
+
+    final PickedTree? tree = await StorageChannel.pickDirectory();
+    if (tree == null) {
+      state = const ImportState();
+      return null;
+    }
+
+    _cancelRequested = false;
+    state = ImportState(running: true, picking: false, libraryName: tree.name);
+
+    try {
+      final LibraryView library = await addLocalFolder(
+        ref.read(databaseProvider),
+        tree,
+        rootDocumentId: tree.documentId,
+      );
+
+      final FolderScanner scanner = FolderScanner(ref.read(mediaRepositoryProvider));
+      final int written = await scanner.scan(
+        libraryId: library.id,
+        treeUri: tree.uri,
+        rootDocumentId: tree.documentId,
+        isCancelled: () => _cancelRequested,
+        onProgress: (ScanProgress p) {
+          if (!ref.mounted) return;
+          state = state.copyWith(
+            scannedDirectories: p.directoriesSeen,
+            filesSeen: p.filesSeen,
+            mediaFound: p.mediaFound,
+          );
+        },
+      );
+
+      await updateLibraryStats(ref.read(databaseProvider), libraryId: library.id, itemCount: written);
+
+      state = state.copyWith(
+        running: false,
+        finished: true,
+        written: written,
+      );
+      return library;
+    } catch (e) {
+      state = state.copyWith(running: false, error: '扫描失败：$e');
+      return null;
+    }
+  }
+}
+
+final importControllerProvider =
+    NotifierProvider<ImportController, ImportState>(ImportController.new);
+
+/// 视频库内容。视频与音频共用一张表，这里只取视频，按加入时间倒序。
+final videoLibraryProvider = StreamProvider<List<MediaEntry>>((ref) {
+  return ref.watch(mediaRepositoryProvider).watchMedia(kind: MediaKind.video);
+});
+
+final musicLibraryProvider = StreamProvider<List<MediaEntry>>((ref) {
+  return ref.watch(mediaRepositoryProvider).watchMedia(kind: MediaKind.audio);
+});
+
+final albumsProvider = StreamProvider<List<AlbumSummary>>((ref) {
+  return ref.watch(mediaRepositoryProvider).watchAlbums();
+});
+
+final continueWatchingProvider = StreamProvider<List<MediaEntry>>((ref) {
+  return ref.watch(mediaRepositoryProvider).watchContinueWatching();
+});

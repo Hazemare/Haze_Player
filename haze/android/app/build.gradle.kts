@@ -36,16 +36,6 @@ android {
         }
     }
 
-    // Ship only the ABIs we actually target; libmpv is ~12 MB per ABI.
-    splits {
-        abi {
-            isEnable = project.hasProperty("splitPerAbi")
-            reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
-            isUniversalApk = false
-        }
-    }
-
     packaging {
         jniLibs {
             useLegacyPackaging = false

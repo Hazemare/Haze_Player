@@ -1,0 +1,128 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+/// SAF 目录树里的一项（文件或子目录）。
+class SafEntry {
+  const SafEntry({
+    required this.documentId,
+    required this.name,
+    required this.mime,
+    required this.isDir,
+    required this.size,
+    required this.mtimeMs,
+  });
+
+  final String documentId;
+  final String name;
+  final String mime;
+  final bool isDir;
+  final int size;
+  final int mtimeMs;
+
+  String get ext {
+    final i = name.lastIndexOf('.');
+    return i <= 0 ? '' : name.substring(i + 1).toLowerCase();
+  }
+
+  DateTime get mtime => mtimeMs <= 0
+      ? DateTime.fromMillisecondsSinceEpoch(0)
+      : DateTime.fromMillisecondsSinceEpoch(mtimeMs);
+}
+
+/// 用户选中的目录树。
+class PickedTree {
+  const PickedTree({required this.uri, required this.name, required this.documentId});
+
+  final String uri;
+  final String name;
+  final String documentId;
+
+  factory PickedTree.fromMap(Map<Object?, Object?> map) => PickedTree(
+        uri: map['uri'] as String,
+        name: (map['name'] as String?) ?? '已选目录',
+        documentId: (map['documentId'] as String?) ?? '',
+      );
+}
+
+/// 打开后的文档句柄。
+///
+/// [fd] 是原生的文件描述符，交给 mpv 通过 `/proc/self/fd/N` 直接读，
+/// 既不用把整个文件代理一遍，seek 也由内核处理。用完必须调 [StorageChannel.releaseFd]。
+class OpenedDocument {
+  const OpenedDocument({required this.fd, required this.size});
+
+  final int fd;
+  final int size;
+
+  String get playablePath => '/proc/self/fd/$fd';
+}
+
+/// 与 `MainActivity` 里的 SAF 通道对接。
+abstract final class StorageChannel {
+  static const MethodChannel _channel = MethodChannel('com.hazemare.pureplayer/storage');
+
+  static bool get isSupported => Platform.isAndroid;
+
+  /// 弹出系统目录选择器。用户取消返回 null。
+  static Future<PickedTree?> pickDirectory() async {
+    final Map<Object?, Object?>? result =
+        await _channel.invokeMethod<Map<Object?, Object?>>('pickDirectory');
+    if (result == null) return null;
+    return PickedTree.fromMap(result);
+  }
+
+  /// 列出某个文档节点下的直接子项。递归由调用方自己驱动，
+  /// 这样才能在扫描大目录时持续汇报进度并允许取消。
+  static Future<List<SafEntry>> listChildren({
+    required String treeUri,
+    required String documentId,
+  }) async {
+    final List<Object?>? raw = await _channel.invokeMethod<List<Object?>>('listChildren', {
+      'treeUri': treeUri,
+      'documentId': documentId,
+    });
+    if (raw == null) return const <SafEntry>[];
+    return raw.whereType<Map<Object?, Object?>>().map((Map<Object?, Object?> m) {
+      return SafEntry(
+        documentId: m['documentId']! as String,
+        name: (m['name'] as String?) ?? '',
+        mime: (m['mime'] as String?) ?? '',
+        isDir: (m['isDir'] as bool?) ?? false,
+        size: (m['size'] as num?)?.toInt() ?? 0,
+        mtimeMs: (m['mtime'] as num?)?.toInt() ?? 0,
+      );
+    }).toList(growable: false);
+  }
+
+  /// 打开文档拿到 fd。
+  static Future<OpenedDocument> openDocument({
+    required String treeUri,
+    required String documentId,
+  }) async {
+    final Map<Object?, Object?>? raw =
+        await _channel.invokeMethod<Map<Object?, Object?>>('openDocument', {
+      'treeUri': treeUri,
+      'documentId': documentId,
+    });
+    if (raw == null) {
+      throw StateError('无法打开文档：$documentId');
+    }
+    return OpenedDocument(
+      fd: (raw['fd']! as num).toInt(),
+      size: (raw['size'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  static Future<void> releaseFd(int fd) async {
+    await _channel.invokeMethod<void>('releaseFd', <String, Object?>{'fd': fd});
+  }
+
+  static Future<String> treeDisplayName(String treeUri) async {
+    final String? name = await _channel.invokeMethod<String>(
+      'treeDisplayName',
+      <String, Object?>{'treeUri': treeUri},
+    );
+    return name ?? '已选目录';
+  }
+}

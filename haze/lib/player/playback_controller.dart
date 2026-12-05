@@ -1,0 +1,397 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../data/db/database.dart';
+import '../data/models/media_entry.dart';
+import '../data/prefs/settings.dart';
+import '../data/repo/progress_repo.dart';
+import '../domain/enums.dart';
+import '../platform/storage_channel.dart';
+import 'player_engine.dart';
+
+final engineProvider = Provider<PlayerEngine>((Ref ref) {
+  final PlayerEngine engine = PlayerEngine();
+  ref.onDispose(engine.dispose);
+  return engine;
+});
+
+@immutable
+class PlaybackState {
+  const PlaybackState({
+    this.current,
+    this.queue = const <MediaEntry>[],
+    this.index = 0,
+    this.playing = false,
+    this.buffering = false,
+    this.position = Duration.zero,
+    this.duration = Duration.zero,
+    this.rate = 1.0,
+    this.error,
+    this.sleepRemaining,
+    this.rateBoost = false,
+  });
+
+  final MediaEntry? current;
+  final List<MediaEntry> queue;
+  final int index;
+  final bool playing;
+  final bool buffering;
+  final Duration position;
+  final Duration duration;
+  final double rate;
+  final String? error;
+
+  /// 睡眠定时剩余时间；null 表示未开启。
+  final Duration? sleepRemaining;
+
+  /// 长按临时加速中。
+  final bool rateBoost;
+
+  bool get hasMedia => current != null;
+  bool get canNext => index + 1 < queue.length;
+  bool get canPrevious => index > 0;
+
+  double get progressRatio {
+    if (duration.inMilliseconds <= 0) return 0;
+    return (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
+  }
+
+  PlaybackState copyWith({
+    MediaEntry? current,
+    List<MediaEntry>? queue,
+    int? index,
+    bool? playing,
+    bool? buffering,
+    Duration? position,
+    Duration? duration,
+    double? rate,
+    String? error,
+    Duration? sleepRemaining,
+    bool? rateBoost,
+    bool clearError = false,
+    bool clearSleep = false,
+  }) {
+    return PlaybackState(
+      current: current ?? this.current,
+      queue: queue ?? this.queue,
+      index: index ?? this.index,
+      playing: playing ?? this.playing,
+      buffering: buffering ?? this.buffering,
+      position: position ?? this.position,
+      duration: duration ?? this.duration,
+      rate: rate ?? this.rate,
+      error: clearError ? null : (error ?? this.error),
+      sleepRemaining: clearSleep ? null : (sleepRemaining ?? this.sleepRemaining),
+      rateBoost: rateBoost ?? this.rateBoost,
+    );
+  }
+}
+
+/// 播放业务逻辑：队列、续播、进度落库、倍速、睡眠定时。
+///
+/// 刻意把 mpv 相关的东西全部压在 [PlayerEngine] 后面：这里只处理"该播什么、
+/// 从哪开始、播完存哪"，将来若要换内核或加投屏，这一层不用动。
+class PlaybackController extends Notifier<PlaybackState> {
+  late final PlayerEngine _engine;
+  Timer? _progressTimer;
+  Timer? _sleepTimer;
+  final List<StreamSubscription<dynamic>> _subs = <StreamSubscription<dynamic>>[];
+  double _rateBeforeBoost = 1.0;
+
+  PlayerEngine get engine => _engine;
+
+  @override
+  PlaybackState build() {
+    _engine = ref.watch(engineProvider);
+
+    _subs.add(_engine.playingStream.listen((bool v) {
+      state = state.copyWith(playing: v);
+      if (!v) {
+        unawaited(flushProgress());
+      }
+    }));
+    _subs.add(_engine.bufferingStream.listen((bool v) {
+      state = state.copyWith(buffering: v);
+    }));
+    _subs.add(_engine.positionStream.listen((Duration v) {
+      state = state.copyWith(position: v);
+    }));
+    _subs.add(_engine.durationStream.listen((Duration v) {
+      if (v > Duration.zero) state = state.copyWith(duration: v);
+    }));
+    _subs.add(_engine.rateStream.listen((double v) {
+      state = state.copyWith(rate: v);
+    }));
+    _subs.add(_engine.completedStream.listen((bool done) {
+      if (done) {
+        unawaited(_onCompleted());
+      }
+    }));
+    _subs.add(_engine.errors.listen((String message) {
+      state = state.copyWith(error: message);
+    }));
+
+    ref.onDispose(() {
+      for (final StreamSubscription<dynamic> s in _subs) {
+        unawaited(s.cancel());
+      }
+      _progressTimer?.cancel();
+      _sleepTimer?.cancel();
+    });
+
+    return const PlaybackState();
+  }
+
+  // ------------------------------------------------------------ 播放控制
+
+  /// 播放单个条目。传入 [queue] 时会替换整个队列，用于"从列表里点开某一条"。
+  Future<void> playEntry(MediaEntry entry, {List<MediaEntry>? queue}) async {
+    final List<MediaEntry> nextQueue = queue ?? <MediaEntry>[entry];
+    int index = nextQueue.indexWhere((MediaEntry e) => e.id == entry.id);
+    if (index < 0) {
+      index = 0;
+    }
+
+    state = state.copyWith(
+      current: entry,
+      queue: nextQueue,
+      index: index,
+      position: Duration.zero,
+      duration: entry.duration,
+      clearError: true,
+    );
+
+    await _openAndPlay(entry);
+  }
+
+  Future<void> _openAndPlay(MediaEntry entry) async {
+    final AppSettings settings = ref.read(settingsProvider);
+    final ProgressRepository progressRepo = ref.read(progressRepositoryProvider);
+
+    try {
+      final PlayableTarget target = await _resolveTarget(entry);
+
+      Duration startAt = Duration.zero;
+      if (settings.autoResume) {
+        final ProgressEntrySnapshot? saved = await _savedProgress(entry.id);
+        if (saved != null && !saved.completed && saved.position > const Duration(seconds: 3)) {
+          startAt = saved.position;
+        }
+      }
+
+      await _engine.open(target, startAt: startAt, autoPlay: true);
+      await _engine.setRate(settings.defaultRate);
+      state = state.copyWith(
+        current: entry,
+        position: startAt,
+        duration: entry.duration,
+        rate: settings.defaultRate,
+        playing: true,
+        clearError: true,
+      );
+      await progressRepo.recordHistory(entry.id);
+      _startProgressTimer();
+    } catch (e) {
+      state = state.copyWith(error: '无法打开：$e', playing: false);
+    }
+  }
+
+  Future<PlayableTarget> _resolveTarget(MediaEntry entry) async {
+    switch (entry.sourceKind) {
+      case SourceKind.localFolder:
+        final String docId = entry.item.docId ?? '';
+        if (docId.isEmpty) {
+          throw StateError('条目缺少文档句柄，请重新扫描该文件夹');
+        }
+        final OpenedDocument doc = await StorageChannel.openDocument(
+          treeUri: entry.treeUri,
+          documentId: docId,
+        );
+        return PlayableTarget(uri: doc.playablePath, releaseFd: doc.fd);
+      case SourceKind.webdav:
+      case SourceKind.dlna:
+      case SourceKind.httpDir:
+      case SourceKind.smb:
+        // P2 接入：远程源将经由 LocalGateway 转成带 Range 的 URL。
+        throw UnsupportedError('${entry.sourceKind.label} 播放将在网络模块完成后接入');
+    }
+  }
+
+  Future<ProgressEntrySnapshot?> _savedProgress(String mediaId) async {
+    final ProgressRepository repo = ref.read(progressRepositoryProvider);
+    final ProgressEntry? row = await repo.of(mediaId);
+    if (row == null) return null;
+    return ProgressEntrySnapshot(
+      position: Duration(milliseconds: row.positionMs),
+      completed: row.completed,
+    );
+  }
+
+  Future<void> togglePlay() async {
+    if (!state.hasMedia) return;
+    await _engine.toggle();
+  }
+
+  Future<void> pause() => _engine.pause();
+  Future<void> resume() => _engine.play();
+
+  Future<void> seek(Duration to) async {
+    final Duration clamped = Duration(
+      milliseconds: to.inMilliseconds.clamp(0, state.duration.inMilliseconds),
+    );
+    state = state.copyWith(position: clamped);
+    await _engine.seek(clamped);
+    unawaited(flushProgress());
+  }
+
+  Future<void> seekBy(Duration delta) => seek(state.position + delta);
+
+  Future<void> setRate(double rate) async {
+    state = state.copyWith(rate: rate);
+    await _engine.setRate(rate);
+  }
+
+  /// 长按临时 2×，抬手恢复。
+  Future<void> beginTemporaryBoost(double rate) async {
+    if (state.rateBoost) return;
+    _rateBeforeBoost = state.rate;
+    state = state.copyWith(rateBoost: true, rate: rate);
+    await _engine.setRate(rate);
+  }
+
+  Future<void> endTemporaryBoost() async {
+    if (!state.rateBoost) return;
+    state = state.copyWith(rateBoost: false, rate: _rateBeforeBoost);
+    await _engine.setRate(_rateBeforeBoost);
+  }
+
+  Future<void> next() async {
+    if (!state.canNext) return;
+    final MediaEntry entry = state.queue[state.index + 1];
+    _startProgressTimerStop();
+    state = state.copyWith(index: state.index + 1);
+    await _openAndPlay(entry);
+  }
+
+  Future<void> previous() async {
+    // 与 iOS 一致：播放超过 3 秒时，"上一个"先回到开头。
+    if (state.position > const Duration(seconds: 3) || !state.canPrevious) {
+      await seek(Duration.zero);
+      return;
+    }
+    final MediaEntry entry = state.queue[state.index - 1];
+    _startProgressTimerStop();
+    state = state.copyWith(index: state.index - 1);
+    await _openAndPlay(entry);
+  }
+
+  Future<void> _onCompleted() async {
+    await flushProgress(forceCompleted: true);
+    if (state.canNext) {
+      await next();
+    }
+  }
+
+  // ------------------------------------------------------------ 进度
+
+  void _startProgressTimer() {
+    _progressTimer?.cancel();
+    _progressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(flushProgress());
+    });
+  }
+
+  void _startProgressTimerStop() {
+    _progressTimer?.cancel();
+    _progressTimer = null;
+  }
+
+  /// 把当前位置写进数据库。暂停、切后台、关闭播放器、播放完成时都必须调它，
+  /// 否则"退出应用自动保存进度"这条需求会在进程被系统杀掉时失效。
+  Future<void> flushProgress({bool forceCompleted = false}) async {
+    final MediaEntry? entry = state.current;
+    if (entry == null) return;
+    final Duration total = state.duration > Duration.zero ? state.duration : entry.duration;
+    if (total.inMilliseconds <= 0) return;
+
+    final AppSettings settings = ref.read(settingsProvider);
+    final bool completed = forceCompleted ||
+        ProgressRepository.isCompleted(
+          position: state.position,
+          duration: total,
+          threshold: settings.resumeThreshold,
+        );
+
+    await ref.read(progressRepositoryProvider).save(
+          mediaId: entry.id,
+          position: state.position,
+          duration: total,
+          completed: completed,
+        );
+  }
+
+  // ------------------------------------------------------------ 睡眠定时
+
+  void setSleepTimer(Duration? duration) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    if (duration == null) {
+      state = state.copyWith(clearSleep: true);
+      return;
+    }
+    state = state.copyWith(sleepRemaining: duration);
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+      final Duration? remaining = state.sleepRemaining;
+      if (remaining == null) {
+        timer.cancel();
+        return;
+      }
+      final Duration next = remaining - const Duration(seconds: 1);
+      if (next <= Duration.zero) {
+        timer.cancel();
+        _sleepTimer = null;
+        state = state.copyWith(clearSleep: true);
+        unawaited(_engine.pause());
+      } else {
+        state = state.copyWith(sleepRemaining: next);
+      }
+    });
+  }
+
+  Future<void> stopAndClear() async {
+    await flushProgress();
+    _startProgressTimerStop();
+    await _engine.pause();
+    state = const PlaybackState();
+  }
+}
+
+class ProgressEntrySnapshot {
+  const ProgressEntrySnapshot({required this.position, required this.completed});
+
+  final Duration position;
+  final bool completed;
+}
+
+final playbackControllerProvider =
+    NotifierProvider<PlaybackController, PlaybackState>(PlaybackController.new);
+
+/// 音轨 / 字幕轨列表，随播放器状态变化。
+final audioTracksProvider = Provider<List<TrackChoice>>((Ref ref) {
+  // 依赖 playbackControllerProvider 让它在切轨道后重建。
+  ref.watch(playbackControllerProvider.select((PlaybackState s) => s.current?.id));
+  return ref.watch(engineProvider).audioChoices;
+});
+
+final subtitleTracksProvider = Provider<List<TrackChoice>>((Ref ref) {
+  ref.watch(playbackControllerProvider.select((PlaybackState s) => s.current?.id));
+  return ref.watch(engineProvider).subtitleChoices;
+});
+
+/// 供 Video 组件使用的控制器。
+final videoControllerProvider = Provider<VideoController>((Ref ref) {
+  return ref.watch(engineProvider).video;
+});

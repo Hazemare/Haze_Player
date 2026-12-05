@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import 'mini_player.dart';
 
 class _TabSpec {
   const _TabSpec({required this.label, required this.icon, required this.activeIcon});
@@ -44,27 +45,33 @@ class HomeShell extends StatelessWidget {
     return Scaffold(
       backgroundColor: haze.background,
       body: navigationShell,
-      bottomNavigationBar: GlassBar(
-        blur: 32,
-        border: BorderSide(color: haze.separator, width: 0.5),
-        child: Padding(
-          padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset - 4 : HazeSpacing.sm),
-          child: SizedBox(
-            height: 52,
-            child: Row(
-              children: <Widget>[
-                for (int i = 0; i < _tabs.length; i++)
-                  Expanded(
-                    child: _TabButton(
-                      spec: _tabs[i],
-                      selected: navigationShell.currentIndex == i,
-                      onTap: () => _onTap(i),
-                    ),
-                  ),
-              ],
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const MiniPlayerBar(),
+          GlassBar(
+            blur: 32,
+            border: BorderSide(color: haze.separator, width: 0.5),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset - 4 : HazeSpacing.sm),
+              child: SizedBox(
+                height: 52,
+                child: Row(
+                  children: <Widget>[
+                    for (int i = 0; i < _tabs.length; i++)
+                      Expanded(
+                        child: _TabButton(
+                          spec: _tabs[i],
+                          selected: navigationShell.currentIndex == i,
+                          onTap: () => _onTap(i),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
