@@ -1,0 +1,12 @@
+# 验证与脚手架产物，不进版本库
+.probe/
+hello_flutter/
+
+# 编辑器
+.idea/
+.vscode/
+*.iml
+
+# 系统
+Thumbs.db
+.DS_Store
