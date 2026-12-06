@@ -17,6 +17,7 @@ import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/sheets.dart';
 import '../../domain/enums.dart';
 import '../../player/playback_controller.dart';
 import '../../player/player_engine.dart';
@@ -622,10 +623,7 @@ class _SeekBarState extends State<_SeekBar> {
   Widget build(BuildContext context) {
     final HazeType type = HazeType.of(context);
     final Duration total = widget.duration;
-    final double progress = _dragRatio ??
-        (total.inMilliseconds <= 0
-            ? 0
-            : (widget.position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0));
+    final double progress = _dragRatio ?? clampProgress(widget.position, total);
     final Duration shown = _dragRatio == null
         ? widget.position
         : Duration(milliseconds: (total.inMilliseconds * _dragRatio!).round());
@@ -894,12 +892,12 @@ Future<void> _showRateSheet(
   double current,
 ) async {
   const List<double> rates = <double>[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0];
-  await _showGlassSheet<double>(
+  await showHazeGlassSheet<double>(
     context,
     title: '播放速度',
     children: <Widget>[
       for (final double r in rates)
-        _SheetRow(
+        HazeSheetRow(
           label: r == 1.0 ? '正常 1×' : '$r×',
           selected: (current - r).abs() < 0.001,
           onTap: () => Navigator.of(context).pop(r),
@@ -920,17 +918,17 @@ Future<void> _showSubtitleSheet(BuildContext context, WidgetRef ref) async {
     );
     return;
   }
-  await _showGlassSheet<TrackChoice>(
+  await showHazeGlassSheet<TrackChoice>(
     context,
     title: '字幕',
     children: <Widget>[
-      _SheetRow(
+      HazeSheetRow(
         label: '关闭字幕',
         selected: false,
         onTap: () => Navigator.of(context).pop(),
       ),
       for (final TrackChoice t in tracks)
-        _SheetRow(
+        HazeSheetRow(
           label: t.label,
           selected: t.isDefault,
           onTap: () => Navigator.of(context).pop(t),
@@ -950,12 +948,12 @@ Future<void> _showAudioSheet(BuildContext context, WidgetRef ref) async {
     );
     return;
   }
-  await _showGlassSheet<TrackChoice>(
+  await showHazeGlassSheet<TrackChoice>(
     context,
     title: '音轨',
     children: <Widget>[
       for (final TrackChoice t in tracks)
-        _SheetRow(
+        HazeSheetRow(
           label: t.label,
           selected: t.isDefault,
           onTap: () => Navigator.of(context).pop(t),
@@ -975,12 +973,12 @@ Future<void> _showSleepSheet(BuildContext context, PlaybackController controller
     '60 分钟': Duration(minutes: 60),
     '播完这一集': null,
   };
-  await _showGlassSheet<String>(
+  await showHazeGlassSheet<String>(
     context,
     title: '睡眠定时',
     children: <Widget>[
       for (final String key in options.keys)
-        _SheetRow(
+        HazeSheetRow(
           label: key,
           selected: false,
           onTap: () => Navigator.of(context).pop(key),
@@ -990,77 +988,4 @@ Future<void> _showSleepSheet(BuildContext context, PlaybackController controller
     if (key == null) return;
     controller.setSleepTimer(options[key]);
   });
-}
-
-/// 统一的玻璃底部弹层。用 `showModalBottomSheet` 但底色透明，
-/// 让下面的画面透出来形成真正的模糊，而不是糊一块灰。
-Future<T?> _showGlassSheet<T>(
-  BuildContext context, {
-  required String title,
-  required List<Widget> children,
-}) {
-  return showModalBottomSheet<T>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black38,
-    isScrollControlled: true,
-    builder: (BuildContext context) {
-      final HazeType type = HazeType.of(context);
-      final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
-      return Padding(
-        padding: EdgeInsets.only(bottom: padding.bottom),
-        child: GlassSurface(
-          radius: HazeRadius.xl,
-          blur: 30,
-          margin: const EdgeInsets.all(HazeSpacing.sm),
-          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  HazeSpacing.lg,
-                  HazeSpacing.sm,
-                  HazeSpacing.lg,
-                  HazeSpacing.sm,
-                ),
-                child: Text(title, style: type.headline),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: children),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
-
-class _SheetRow extends StatelessWidget {
-  const _SheetRow({required this.label, required this.selected, required this.onTap});
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final HazeColors haze = HazeColors.of(context);
-    final HazeType type = HazeType.of(context);
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xl, vertical: HazeSpacing.md),
-        child: Row(
-          children: <Widget>[
-            Expanded(child: Text(label, style: type.body.copyWith(fontSize: 16))),
-            if (selected) HazeIcon(HazeIcons.check, size: 18, color: haze.accent),
-          ],
-        ),
-      ),
-    );
-  }
 }

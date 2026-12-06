@@ -8,6 +8,7 @@ import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/list_rows.dart';
 import '../../domain/enums.dart';
 import '../browse/import_controller.dart';
 import '../player/player_page.dart';
@@ -96,15 +97,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               controller: _controller,
                               focusNode: _focus,
                               cursorColor: haze.accent,
-                              style: type.body.copyWith(fontSize: 16),
+                              style: type.callout,
                               textInputAction: TextInputAction.search,
                               onChanged: (String v) => setState(() => _query = v),
                               decoration: InputDecoration(
                                 isDense: true,
                                 border: InputBorder.none,
                                 hintText: '搜索音视频',
-                                hintStyle: type.body
-                                    .copyWith(fontSize: 16, color: haze.labelTertiary),
+                                hintStyle: type.callout
+                                    .copyWith(color: haze.labelTertiary),
                               ),
                             ),
                           ),
@@ -252,56 +253,28 @@ class _ResultRow extends StatelessWidget {
     final haze = HazeColors.of(context);
     final type = HazeType.of(context);
     final bool isAudio = entry.kind == MediaKind.audio;
-    return InkWell(
+    return HazeMediaRow(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: HazeSpacing.lg,
-          vertical: HazeSpacing.md,
+      leading: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(HazeRadius.xs),
+          color: haze.surfaceTertiary,
         ),
-        child: Row(
-          children: <Widget>[
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(HazeRadius.xs),
-                color: haze.surfaceTertiary,
-              ),
-              child: HazeIcon(
-                isAudio ? HazeIcons.musicNote : HazeIcons.film,
-                size: 20,
-                color: haze.labelTertiary,
-              ),
-            ),
-            const SizedBox(width: HazeSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.body.copyWith(fontSize: 16, color: haze.label),
-                  ),
-                  Text(
-                    <String>[
-                      isAudio ? '音频' : '视频',
-                      entry.ext.toUpperCase(),
-                      formatBytes(entry.sizeBytes),
-                    ].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.caption,
-                  ),
-                ],
-              ),
-            ),
-            Text(formatDuration(entry.duration), style: type.caption),
-          ],
+        child: HazeIcon(
+          isAudio ? HazeIcons.musicNote : HazeIcons.film,
+          size: 20,
+          color: haze.labelTertiary,
         ),
       ),
+      title: entry.title,
+      meta: <String>[
+        isAudio ? '音频' : '视频',
+        entry.ext.toUpperCase(),
+        formatBytes(entry.sizeBytes),
+      ].join(' · '),
+      trailing: Text(formatDuration(entry.duration), style: type.caption),
     );
   }
 }

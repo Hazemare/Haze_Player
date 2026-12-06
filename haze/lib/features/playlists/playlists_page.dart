@@ -102,7 +102,7 @@ class PlaylistsPage extends ConsumerWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                Text(playlist.name, style: type.body.copyWith(fontSize: 16)),
+                                Text(playlist.name, style: type.callout),
                                 Text(formatRelative(playlist.updatedAt), style: type.caption),
                               ],
                             ),
@@ -364,7 +364,7 @@ class _PlaylistRow extends StatelessWidget {
                       entry.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: type.body.copyWith(fontSize: 16, color: haze.label),
+                      style: type.callout,
                     ),
                     Text(
                       entry.kind == MediaKind.audio

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../core/media_types.dart';
+
 /// SAF 目录树里的一项（文件或子目录）。
 class SafEntry {
   const SafEntry({
@@ -20,10 +22,9 @@ class SafEntry {
   final int size;
   final int mtimeMs;
 
-  String get ext {
-    final i = name.lastIndexOf('.');
-    return i <= 0 ? '' : name.substring(i + 1).toLowerCase();
-  }
+  /// 扩展名取法与 [MediaTypes.extensionOf] 共用一份：SAF 条目名与库里的
+  /// `path`/`name` 走同一套规则，才不至于同一个文件在两处被识别成两种类型。
+  String get ext => MediaTypes.extensionOf(name);
 
   DateTime get mtime => mtimeMs <= 0
       ? DateTime.fromMillisecondsSinceEpoch(0)

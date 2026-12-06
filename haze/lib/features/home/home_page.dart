@@ -527,7 +527,7 @@ class _DrawerItem extends StatelessWidget {
           children: <Widget>[
             HazeIcon(icon, size: 20, color: haze.labelSecondary),
             const SizedBox(width: HazeSpacing.md),
-            Text(label, style: type.body.copyWith(fontSize: 16, color: haze.label)),
+            Text(label, style: type.callout),
           ],
         ),
       ),

@@ -8,6 +8,7 @@ import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/list_rows.dart';
 import '../browse/import_controller.dart';
 import '../player/player_page.dart';
 
@@ -238,49 +239,20 @@ class SongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final haze = HazeColors.of(context);
     final type = HazeType.of(context);
-    return InkWell(
+    return HazeMediaRow(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: HazeSpacing.lg,
-          vertical: HazeSpacing.md,
-        ),
-        child: Row(
-          children: <Widget>[
-            SizedBox(
-              width: 26,
-              child: Text(
-                entry.trackNo > 0 ? '${entry.trackNo}' : '·',
-                style: type.numeric,
-                textAlign: TextAlign.center,
-              ),
-            ),
-            const SizedBox(width: HazeSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.body.copyWith(fontSize: 16, color: haze.label),
-                  ),
-                  Text(
-                    entry.artistName.isEmpty ? entry.album : entry.artistName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.caption,
-                  ),
-                ],
-              ),
-            ),
-            Text(formatDuration(entry.duration), style: type.caption),
-          ],
+      leading: SizedBox(
+        width: 26,
+        child: Text(
+          entry.trackNo > 0 ? '${entry.trackNo}' : '·',
+          style: type.numeric,
+          textAlign: TextAlign.center,
         ),
       ),
+      title: entry.title,
+      meta: entry.artistName.isEmpty ? entry.album : entry.artistName,
+      trailing: Text(formatDuration(entry.duration), style: type.caption),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../core/format.dart';
 import '../core/media_types.dart';
 import '../data/db/database.dart';
 import '../data/models/media_entry.dart';
@@ -57,10 +58,8 @@ class PlaybackState {
   bool get canNext => index + 1 < queue.length;
   bool get canPrevious => index > 0;
 
-  double get progressRatio {
-    if (duration.inMilliseconds <= 0) return 0;
-    return (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
-  }
+  /// 播放比例。与 [MediaEntry.progressRatio] 同一套边界（总长为 0 → 0）。
+  double get progressRatio => clampProgress(position, duration);
 
   PlaybackState copyWith({
     MediaEntry? current,

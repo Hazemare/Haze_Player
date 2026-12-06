@@ -9,6 +9,7 @@ import '../../platform/storage_channel.dart';
 import '../db/database.dart';
 import '../db/db_provider.dart';
 import '../models/media_entry.dart';
+import 'media_entry_mapper.dart';
 
 enum MediaSortOrder { recent, title, size, duration }
 
@@ -30,31 +31,11 @@ class MediaRepository {
   final HazeDatabase _db;
 
   JoinedSelectStatement<HasResultSet, dynamic> _baseQuery() {
-    return _db.select(_db.mediaItems).join(<Join<HasResultSet, dynamic>>[
-      innerJoin(_db.libraries, _db.libraries.id.equalsExp(_db.mediaItems.libraryId)),
-      innerJoin(_db.sources, _db.sources.id.equalsExp(_db.libraries.sourceId)),
-      leftOuterJoin(
-        _db.progressEntries,
-        _db.progressEntries.mediaId.equalsExp(_db.mediaItems.id),
-      ),
-    ]);
+    return _db.select(_db.mediaItems).join(mediaEntryJoins(_db));
   }
 
-  MediaEntry _map(TypedResult row) {
-    final MediaItem item = row.readTable(_db.mediaItems);
-    final Library library = row.readTable(_db.libraries);
-    final Source source = row.readTable(_db.sources);
-    final ProgressEntry? progress = row.readTableOrNull(_db.progressEntries);
-    return MediaEntry(
-      item: item,
-      progress: progress,
-      libraryName: library.displayName,
-      sourceId: source.id,
-      sourceKind: source.kind,
-      treeUri: source.endpoint ?? '',
-      album: item.album ?? '未知专辑',
-    );
-  }
+  /// 行 → [MediaEntry] 的映射在 [mapMediaEntryRow] 里，与「发现」共用一份。
+  MediaEntry _map(TypedResult row) => mapMediaEntryRow(_db, row);
 
   /// 主媒体列表。
   Stream<List<MediaEntry>> watchMedia({
@@ -130,12 +111,7 @@ class MediaRepository {
     final JoinedSelectStatement<HasResultSet, dynamic> q =
         _db.select(_db.playlistItems).join(<Join<HasResultSet, dynamic>>[
       innerJoin(_db.mediaItems, _db.mediaItems.id.equalsExp(_db.playlistItems.mediaId)),
-      innerJoin(_db.libraries, _db.libraries.id.equalsExp(_db.mediaItems.libraryId)),
-      innerJoin(_db.sources, _db.sources.id.equalsExp(_db.libraries.sourceId)),
-      leftOuterJoin(
-        _db.progressEntries,
-        _db.progressEntries.mediaId.equalsExp(_db.mediaItems.id),
-      ),
+      ...mediaEntryJoins(_db),
     ])
           ..where(_db.playlistItems.playlistId.equals(playlistId))
           ..orderBy(<OrderingTerm>[OrderingTerm.asc(_db.playlistItems.position)]);
@@ -305,7 +281,7 @@ Future<LibraryView> addLocalFolder(
             name: tree.name,
             endpoint: Value<String>(tree.uri),
             optionsJson: Value<String>(
-              jsonEncode(<String, String>{'rootDocumentId': rootDocumentId}),
+              encodeSourceOptions(rootDocumentId: rootDocumentId),
             ),
             createdAt: now,
           ),
@@ -352,6 +328,28 @@ Future<String> sourceOptionsOf(HazeDatabase db, String sourceId) async {
   final Source? src =
       await (db.select(db.sources)..where((Sources t) => t.id.equals(sourceId))).getSingleOrNull();
   return src?.optionsJson ?? '{}';
+}
+
+/// 写进 `sources.optionsJson` 的内容。
+///
+/// 编码与解析各只有这一份：写入端（[addLocalFolder]）与读取端（重新扫描）
+/// 一旦对不上键名，库就再也扫不动，而那时只能靠用户重新添加文件夹来救。
+String encodeSourceOptions({required String rootDocumentId}) {
+  return jsonEncode(<String, String>{'rootDocumentId': rootDocumentId});
+}
+
+/// 从 options JSON 里取树根 documentId；老数据没有这个字段时返回空串。
+String rootDocumentIdOf(String optionsJson) {
+  try {
+    final Object? decoded = jsonDecode(optionsJson);
+    if (decoded is Map<String, dynamic>) {
+      final Object? id = decoded['rootDocumentId'];
+      if (id is String) return id;
+    }
+  } catch (_) {
+    // 老数据里可能是空串或别的格式，交给上层提示"重新选目录"。
+  }
+  return '';
 }
 
 /// 判断某个 SAF 条目是否值得入库。

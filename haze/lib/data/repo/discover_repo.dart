@@ -2,11 +2,13 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/paths.dart';
 import '../../domain/enums.dart';
 import '../../platform/media_store_channel.dart';
 import '../db/database.dart';
 import '../db/db_provider.dart';
 import '../models/media_entry.dart';
+import 'media_entry_mapper.dart';
 
 /// 按手机文件夹归好类的一组媒体。
 @immutable
@@ -157,14 +159,7 @@ class DiscoverRepository {
   /// 监听本机媒体，按文件夹分组。
   Stream<List<DeviceFolder>> watchFolders() {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
-        _db.select(_db.mediaItems).join(<Join<HasResultSet, dynamic>>[
-      innerJoin(_db.libraries, _db.libraries.id.equalsExp(_db.mediaItems.libraryId)),
-      innerJoin(_db.sources, _db.sources.id.equalsExp(_db.libraries.sourceId)),
-      leftOuterJoin(
-        _db.progressEntries,
-        _db.progressEntries.mediaId.equalsExp(_db.mediaItems.id),
-      ),
-    ])
+        _db.select(_db.mediaItems).join(mediaEntryJoins(_db))
           ..where(_db.sources.kind.equalsValue(SourceKind.device))
           ..where(_db.mediaItems.missingAt.isNull())
           // 文件夹内先按名字排，分组后 UI 直接按顺序渲染。
@@ -175,8 +170,8 @@ class DiscoverRepository {
     return query.watch().map((List<TypedResult> rows) {
       final Map<String, List<MediaEntry>> grouped = <String, List<MediaEntry>>{};
       for (final TypedResult row in rows) {
-        final MediaEntry entry = _map(row);
-        final String folder = _folderOf(entry.item.path);
+        final MediaEntry entry = mapMediaEntryRow(_db, row);
+        final String folder = HazePath.folderOf(entry.item.path);
         grouped.putIfAbsent(folder, () => <MediaEntry>[]).add(entry);
       }
 
@@ -184,40 +179,12 @@ class DiscoverRepository {
         for (final MapEntry<String, List<MediaEntry>> e in grouped.entries)
           DeviceFolder(
             path: e.key,
-            name: _folderNameOf(e.key),
+            name: HazePath.folderNameOf(e.key),
             entries: e.value,
           ),
       ]..sort((DeviceFolder a, DeviceFolder b) => b.latest.compareTo(a.latest));
       return folders;
     });
-  }
-
-  MediaEntry _map(TypedResult row) {
-    final MediaItem item = row.readTable(_db.mediaItems);
-    final Library library = row.readTable(_db.libraries);
-    final Source source = row.readTable(_db.sources);
-    final ProgressEntry? progress = row.readTableOrNull(_db.progressEntries);
-    return MediaEntry(
-      item: item,
-      progress: progress,
-      libraryName: library.displayName,
-      sourceId: source.id,
-      sourceKind: source.kind,
-      treeUri: source.endpoint ?? '',
-      album: item.album ?? '未知专辑',
-    );
-  }
-
-  static String _folderOf(String path) {
-    final int slash = path.lastIndexOf('/');
-    if (slash <= 0) return '';
-    return path.substring(0, slash);
-  }
-
-  static String _folderNameOf(String folderPath) {
-    if (folderPath.isEmpty) return '其他';
-    final int slash = folderPath.lastIndexOf('/');
-    return slash < 0 ? folderPath : folderPath.substring(slash + 1);
   }
 }
 

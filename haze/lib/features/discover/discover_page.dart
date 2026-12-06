@@ -11,6 +11,7 @@ import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/sheets.dart';
 import '../../domain/enums.dart';
 import '../player/player_page.dart';
 import 'discover_controller.dart';
@@ -628,56 +629,24 @@ Future<void> addEntriesToPlaylist(
       ref.read(playlistsProvider).asData?.value ?? const <Playlist>[];
   final PlaylistRepository repo = ref.read(playlistRepositoryProvider);
 
-  final Object? picked = await showModalBottomSheet<Object>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black38,
-    isScrollControlled: true,
-    builder: (BuildContext context) {
-      final HazeType type = HazeType.of(context);
-      final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
-      return Padding(
-        padding: EdgeInsets.only(bottom: padding.bottom),
-        child: GlassSurface(
-          radius: HazeRadius.xl,
-          blur: 30,
-          margin: const EdgeInsets.all(HazeSpacing.sm),
-          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  HazeSpacing.lg,
-                  HazeSpacing.sm,
-                  HazeSpacing.lg,
-                  HazeSpacing.sm,
-                ),
-                child: Text('加入播放列表（${entries.length} 个）', style: type.headline),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      _SheetRow(
-                        label: '新建「$suggestedName」并加入',
-                        onTap: () => Navigator.of(context).pop('__create__'),
-                      ),
-                      for (final Playlist list in lists)
-                        _SheetRow(
-                          label: list.name,
-                          onTap: () => Navigator.of(context).pop(list),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+  final Object? picked = await showHazeGlassSheet<Object>(
+    context,
+    title: '加入播放列表（${entries.length} 个）',
+    children: <Widget>[
+      HazeSheetRow(
+        label: '新建「$suggestedName」并加入',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        onTap: () => Navigator.of(context).pop('__create__'),
+      ),
+      for (final Playlist list in lists)
+        HazeSheetRow(
+          label: list.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          onTap: () => Navigator.of(context).pop(list),
         ),
-      );
-    },
+    ],
   );
 
   if (picked == null) return;
@@ -701,39 +670,6 @@ String _uniqueName(String base, List<Playlist> existing) {
     if (!taken(candidate)) return candidate;
   }
   return '$name ${DateTime.now().millisecondsSinceEpoch}';
-}
-
-class _SheetRow extends StatelessWidget {
-  const _SheetRow({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final type = HazeType.of(context);
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: HazeSpacing.xl,
-          vertical: HazeSpacing.md,
-        ),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: type.body.copyWith(fontSize: 16),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 String _formatBytes(int bytes) {

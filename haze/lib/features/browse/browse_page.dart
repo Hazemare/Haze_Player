@@ -17,17 +17,6 @@ import 'import_controller.dart';
 class BrowsePage extends ConsumerWidget {
   const BrowsePage({super.key});
 
-  Future<void> _add(BuildContext context, WidgetRef ref) async {
-    final LibraryView? lib = await ref.read(importControllerProvider.notifier).pickAndImport();
-    if (!context.mounted) return;
-    if (lib == null) {
-      final String? err = ref.read(importControllerProvider).error;
-      if (err != null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-      }
-    }
-  }
-
   Future<void> _rescan(BuildContext context, WidgetRef ref, LibraryView lib) async {
     final int? written = await ref.read(importControllerProvider.notifier).rescan(lib);
     if (!context.mounted) return;
@@ -70,7 +59,7 @@ class BrowsePage extends ConsumerWidget {
                     padding: const EdgeInsets.only(right: HazeSpacing.lg),
                     child: HazeCircleButton(
                       icon: HazeIcons.plus,
-                      onTap: () => _add(context, ref),
+                      onTap: () => pickFolderAndImport(context, ref),
                     ),
                   ),
                 ],
@@ -123,7 +112,7 @@ class BrowsePage extends ConsumerWidget {
                   action: HazePrimaryButton(
                     label: '选择文件夹',
                     icon: HazeIcons.plus,
-                    onTap: () => _add(context, ref),
+                    onTap: () => pickFolderAndImport(context, ref),
                   ),
                 ),
               )
@@ -163,7 +152,7 @@ class BrowsePage extends ConsumerWidget {
                                 lib.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: type.body.copyWith(fontSize: 16),
+                                style: type.callout,
                               ),
                               Text(
                                 '${lib.itemCount} 个媒体'

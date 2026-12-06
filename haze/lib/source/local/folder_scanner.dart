@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 
 import '../../core/media_types.dart';
@@ -146,24 +144,5 @@ class FolderScanner {
     }
 
     return written;
-  }
-
-  /// 从来源的 options 里取回树根 documentId。
-  static String rootDocumentIdOf(Source source) {
-    final String raw = source.optionsJson;
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        final Object? id = decoded['rootDocumentId'];
-        if (id is String) return id;
-      }
-    } catch (_) {
-      // 旧数据或空串，交给上层重新选目录。
-    }
-    return '';
-  }
-
-  static String encodeOptions({required String rootDocumentId}) {
-    return jsonEncode(<String, String>{'rootDocumentId': rootDocumentId});
   }
 }

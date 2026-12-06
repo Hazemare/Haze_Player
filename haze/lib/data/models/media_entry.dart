@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/format.dart';
 import '../../domain/enums.dart';
 import '../db/database.dart';
 
@@ -48,19 +49,14 @@ class MediaEntry {
 
   bool get isCompleted => progress?.completed ?? false;
 
-  double get progressRatio {
-    final int total = duration.inMilliseconds;
-    if (total <= 0) return 0;
-    return (position.inMilliseconds / total).clamp(0.0, 1.0);
-  }
+  /// 播放比例。与播放器状态上的同名 getter 共用 [clampProgress]，
+  /// 免得"总长为 0 时返回 0"这条边界在两处各写一遍、只改对一处。
+  double get progressRatio => clampProgress(position, duration);
 
   /// 看了一半以上但没看完——首页"继续观看"要这一类。
   bool get isInProgress => progressRatio > 0.02 && !isCompleted;
 
-  Duration get remaining {
-    final Duration left = duration - position;
-    return left.isNegative ? Duration.zero : left;
-  }
+  Duration get remaining => remainingOf(position, duration);
 
   String get artistName => item.artist ?? '';
   int get trackNo => item.trackNo ?? 0;

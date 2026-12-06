@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../core/paths.dart';
 import '../domain/enums.dart';
 
 /// MediaStore 里的一条媒体记录。
@@ -61,19 +62,13 @@ class DeviceMediaFile {
   }
 
   /// 所在文件夹的绝对路径；没有 _data 时返回空串。
-  String get folderPath {
-    if (path.isEmpty) return '';
-    final int slash = path.lastIndexOf('/');
-    return slash <= 0 ? '' : path.substring(0, slash);
-  }
+  ///
+  /// 与「发现」页分组用的是同一份推导（[HazePath]）：这里若各算一套，
+  /// 分组 key 与显示名迟早对不上。
+  String get folderPath => HazePath.folderOf(path);
 
   /// 文件夹显示名。
-  String get folderName {
-    final String folder = folderPath;
-    if (folder.isEmpty) return '其他';
-    final int slash = folder.lastIndexOf('/');
-    return slash < 0 ? folder : folder.substring(slash + 1);
-  }
+  String get folderName => HazePath.folderNameOf(folderPath);
 
   static DeviceMediaFile? fromMap(Object? raw) {
     if (raw is! Map) return null;

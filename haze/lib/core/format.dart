@@ -17,11 +17,18 @@ String formatDuration(Duration d, {bool forceHours = false}) {
   return '$mm:$ss';
 }
 
+/// 剩余时长；位置已经越过总长时收敛到 0。
+///
+/// 这条减法原本有两份（这里和 `MediaEntry.remaining`），负数收敛那一步
+/// 漏掉任何一边都会显示成 `-0:00` 或负数时长，所以收成一个函数。
+Duration remainingOf(Duration position, Duration total) {
+  final Duration left = total - position;
+  return left.isNegative ? Duration.zero : left;
+}
+
 /// 剩余时间，用于播放器 `-12:34` 这种写法。
 String formatRemaining(Duration position, Duration total) {
-  final left = total - position;
-  final safe = left.isNegative ? Duration.zero : left;
-  return '-${formatDuration(safe)}';
+  return '-${formatDuration(remainingOf(position, total))}';
 }
 
 /// 人读的文件大小。

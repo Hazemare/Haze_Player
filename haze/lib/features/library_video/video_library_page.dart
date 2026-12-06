@@ -13,17 +13,6 @@ import '../player/player_page.dart';
 class VideoLibraryPage extends ConsumerWidget {
   const VideoLibraryPage({super.key});
 
-  Future<void> _import(BuildContext context, WidgetRef ref) async {
-    final LibraryView? lib = await ref.read(importControllerProvider.notifier).pickAndImport();
-    if (!context.mounted) return;
-    if (lib == null) {
-      final String? err = ref.read(importControllerProvider).error;
-      if (err != null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final haze = HazeColors.of(context);
@@ -44,7 +33,7 @@ class VideoLibraryPage extends ConsumerWidget {
                 actions: <Widget>[
                   HazeCircleButton(
                     icon: HazeIcons.plus,
-                    onTap: () => _import(context, ref),
+                    onTap: () => pickFolderAndImport(context, ref),
                   ),
                 ],
               ),
@@ -66,7 +55,7 @@ class VideoLibraryPage extends ConsumerWidget {
                   action: HazePrimaryButton(
                     label: '扫描文件夹',
                     icon: HazeIcons.plus,
-                    onTap: () => _import(context, ref),
+                    onTap: () => pickFolderAndImport(context, ref),
                   ),
                 ),
               )

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +7,6 @@ import '../../data/repo/media_repo.dart';
 import '../../platform/storage_channel.dart';
 import '../../source/local/folder_scanner.dart';
 import '../../domain/enums.dart';
-
 /// 导入流程的状态机。
 @immutable
 class ImportState {
@@ -142,16 +139,7 @@ class ImportController extends Notifier<ImportState> {
 
     try {
       final String raw = await sourceOptionsOf(ref.read(databaseProvider), library.sourceId);
-      String rootId = '';
-      try {
-        final Object? decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          final Object? id = decoded['rootDocumentId'];
-          if (id is String) rootId = id;
-        }
-      } catch (_) {
-        // 老数据没有这个字段
-      }
+      final String rootId = rootDocumentIdOf(raw);
       if (rootId.isEmpty) {
         state = state.copyWith(running: false, error: '这个库缺少目录句柄，请重新添加文件夹');
         return null;
@@ -190,6 +178,21 @@ class ImportController extends Notifier<ImportState> {
 
 final importControllerProvider =
     NotifierProvider<ImportController, ImportState>(ImportController.new);
+
+/// "选文件夹 → 导入"的 UI 入口：失败时自己弹提示。
+///
+/// 浏览页与视频库页各写过一份逐字节相同的这段（选目录、判空、报错），
+/// 合并成一个函数——以后改提示文案只改这里，不会只改到一半页面。
+Future<void> pickFolderAndImport(BuildContext context, WidgetRef ref) async {
+  final LibraryView? lib = await ref.read(importControllerProvider.notifier).pickAndImport();
+  if (!context.mounted) return;
+  if (lib == null) {
+    final String? err = ref.read(importControllerProvider).error;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+}
 
 /// 视频库内容。视频与音频共用一张表，这里只取视频，按加入时间倒序。
 final videoLibraryProvider = StreamProvider<List<MediaEntry>>((ref) {

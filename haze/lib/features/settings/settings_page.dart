@@ -173,7 +173,7 @@ class _SwitchRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(label, style: type.body.copyWith(fontSize: 16)),
+                Text(label, style: type.callout),
                 if (description != null) ...<Widget>[
                   const SizedBox(height: 2),
                   Text(description!, style: type.caption.copyWith(color: haze.labelTertiary)),
@@ -218,7 +218,7 @@ class _ChoiceRow<T> extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(label, style: type.body.copyWith(fontSize: 16)),
+          Text(label, style: type.callout),
           const SizedBox(height: HazeSpacing.sm),
           Wrap(
             spacing: HazeSpacing.sm,
@@ -269,7 +269,7 @@ class _InfoRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.lg, vertical: HazeSpacing.md),
       child: Row(
         children: <Widget>[
-          Expanded(child: Text(label, style: type.body.copyWith(fontSize: 16))),
+          Expanded(child: Text(label, style: type.callout)),
           Text(value, style: type.subheadline.copyWith(color: haze.labelTertiary)),
         ],
       ),
