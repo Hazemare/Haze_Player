@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -11,6 +12,7 @@ import '../data/prefs/settings.dart';
 import '../data/repo/progress_repo.dart';
 import '../domain/enums.dart';
 import '../gateway/local_gateway.dart';
+import '../platform/media_store_channel.dart';
 import 'player_engine.dart';
 
 final engineProvider = Provider<PlayerEngine>((Ref ref) {
@@ -217,7 +219,11 @@ class PlaybackController extends Notifier<PlaybackState> {
       _startProgressTimer();
     } catch (e) {
       _opening = false;
-      state = state.copyWith(error: '无法打开：$e', playing: false);
+      // 权限被收回时给一句能照做的话，不要拼上 "无法打开：" 这种前缀。
+      state = state.copyWith(
+        error: e is MediaAccessRevoked ? e.message : '无法打开：$e',
+        playing: false,
+      );
     }
   }
 
@@ -243,6 +249,21 @@ class PlaybackController extends Notifier<PlaybackState> {
         final String contentUri = entry.item.docId ?? '';
         if (contentUri.isEmpty) {
           throw StateError('条目缺少媒体句柄，请重新扫描媒体库');
+        }
+        // 先试读 1 个字节确认还有访问权。
+        //
+        // 权限是可以在系统设置里被收回的（或被别的清理工具收掉），而数据库里的条目
+        // 不会因此消失。不先探一下的话，失败会以 mpv 的
+        // "Failed to open http://127.0.0.1:xxxxx/s/..." 出现在用户面前——那条信息
+        // 既不像人话，也指不出该做什么。多一次一字节读取，换来一句能照做的话。
+        try {
+          await MediaStoreChannel.readRangeUri(
+            uri: contentUri,
+            offset: 0,
+            length: 1,
+          );
+        } on PlatformException {
+          throw const MediaAccessRevoked();
         }
         final Uri url = await LocalGateway.instance.registerContentUri(
           contentUri: contentUri,
@@ -426,6 +447,19 @@ class ProgressEntrySnapshot {
 
   final Duration position;
   final bool completed;
+}
+
+/// 本机媒体的读取权限没了（DB 里还有条目，但 ContentResolver 已经拒绝）。
+///
+/// 单独一个类型，是因为这种失败和"文件坏了""格式不支持"完全不是一回事：
+/// 用户能修，而且只有一种修法。文案直接给动作，不要让人去猜。
+class MediaAccessRevoked implements Exception {
+  const MediaAccessRevoked();
+
+  String get message => '读不到这个文件：媒体库权限已失效。打开「发现」重新授权即可。';
+
+  @override
+  String toString() => message;
 }
 
 final playbackControllerProvider =
