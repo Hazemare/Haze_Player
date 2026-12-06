@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 网络：P2 起用于 WebDAV / DLNA / SMB 网关与投屏 -->
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -54,6 +55,30 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!--
+          媒体会话：后台播放 + 锁屏/通知栏控制 + 顶部媒体胶囊。
+          audio_service 需要两样东西：一个前台 Service（持有 MediaSession），
+          一个 MediaButtonReceiver（耳机线控/蓝牙按键转成会话命令）。
+        -->
+        <service
+            android:name="com.ryanheise.audioservice.AudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService"/>
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON"/>
+            </intent-filter>
+        </receiver>
     </application>
 
     <queries>

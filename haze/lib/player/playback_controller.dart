@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../core/format.dart';
 import '../core/media_types.dart';
@@ -14,6 +15,7 @@ import '../data/repo/progress_repo.dart';
 import '../domain/enums.dart';
 import '../gateway/local_gateway.dart';
 import '../platform/media_store_channel.dart';
+import 'haze_audio_handler.dart';
 import 'player_engine.dart';
 
 final engineProvider = Provider<PlayerEngine>((Ref ref) {
@@ -96,7 +98,8 @@ class PlaybackState {
 ///
 /// 刻意把 mpv 相关的东西全部压在 [PlayerEngine] 后面：这里只处理"该播什么、
 /// 从哪开始、播完存哪"，将来若要换内核或加投屏，这一层不用动。
-class PlaybackController extends Notifier<PlaybackState> {
+class PlaybackController extends Notifier<PlaybackState>
+    implements HazePlaybackBridge {
   late final PlayerEngine _engine;
   Timer? _progressTimer;
   Timer? _sleepTimer;
@@ -106,32 +109,47 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// 正在打开新条目。这段时间忽略引擎推来的位置事件，避免上一段的位置串进来。
   bool _opening = false;
 
+  /// 媒体会话。可能为空（系统不给前台服务时降级），所有调用都要容忍。
+  HazeAudioHandler? _audio;
+
+  /// 通知权限只问一次，别每次播放都弹。
+  static bool _askedNotificationPermission = false;
+
   PlayerEngine get engine => _engine;
 
   @override
   PlaybackState build() {
     _engine = ref.watch(engineProvider);
 
+    _audio = ref.watch(audioHandlerProvider);
+    // 把系统来的命令（通知栏、锁屏、耳机线控）接到本控制器上。
+    _audio?.attach(this);
+
     _subs.add(_engine.playingStream.listen((bool v) {
       state = state.copyWith(playing: v);
+      _publishAudio();
       if (!v) {
         unawaited(flushProgress());
       }
     }));
     _subs.add(_engine.bufferingStream.listen((bool v) {
       state = state.copyWith(buffering: v);
+      _publishAudio();
     }));
     _subs.add(_engine.positionStream.listen((Duration v) {
       // 换媒体的过程中，引擎流里还带着上一段的位置。放进来就会把进度条
       // 直接甩到上一首的末尾（实测显示过 1:32:47，而实际续播点是 23:09）。
       if (_opening) return;
       state = state.copyWith(position: v);
+      // 这里**不**推媒体会话：位置每 200 毫秒变一次，推给系统只是白耗电，
+      // 系统会按 playbackState.speed 从 updatePosition 自己往前推。
     }));
     _subs.add(_engine.durationStream.listen((Duration v) {
       if (v > Duration.zero) state = state.copyWith(duration: v);
     }));
     _subs.add(_engine.rateStream.listen((double v) {
       state = state.copyWith(rate: v);
+      _publishAudio();
     }));
     _subs.add(_engine.completedStream.listen((bool done) {
       if (done) {
@@ -153,10 +171,62 @@ class PlaybackController extends Notifier<PlaybackState> {
     return const PlaybackState();
   }
 
+  // ------------------------------------------------------------ 媒体会话
+
+  /// 把当前条目与播放状态推给系统。切歌、播放/暂停、拖动、倍速时调。
+  void _publishAudio({bool completed = false}) {
+    final HazeAudioHandler? audio = _audio;
+    if (audio == null) return;
+    final MediaEntry? entry = state.current;
+    if (entry == null) {
+      audio.publishIdle();
+      return;
+    }
+    audio.publishItem(entry);
+    audio.publishState(
+      playing: state.playing,
+      position: state.position,
+      speed: state.rate,
+      buffering: state.buffering,
+      completed: completed,
+    );
+  }
+
+  /// Android 13+ 没有通知权限就没有媒体通知，顺手问一次。
+  Future<void> _ensureNotificationPermission() async {
+    if (_askedNotificationPermission || _audio == null) return;
+    _askedNotificationPermission = true;
+    try {
+      await Permission.notification.request();
+    } catch (e) {
+      debugPrint('[audio] 通知权限申请失败：$e');
+    }
+  }
+
+  // 系统 → 应用（通知栏按钮、锁屏、耳机线控、蓝牙）
+  @override
+  Future<void> bridgePlay() => resume();
+
+  @override
+  Future<void> bridgePause() => pause();
+
+  @override
+  Future<void> bridgeSeek(Duration to) => seek(to);
+
+  @override
+  Future<void> bridgeNext() => next();
+
+  @override
+  Future<void> bridgePrevious() => previous();
+
+  @override
+  Future<void> bridgeStop() => stopAndClear();
+
   // ------------------------------------------------------------ 播放控制
 
   /// 播放单个条目。传入 [queue] 时会替换整个队列，用于"从列表里点开某一条"。
   Future<void> playEntry(MediaEntry entry, {List<MediaEntry>? queue}) async {
+    unawaited(_ensureNotificationPermission());
     final List<MediaEntry> nextQueue = queue ?? <MediaEntry>[entry];
     int index = nextQueue.indexWhere((MediaEntry e) => e.id == entry.id);
     if (index < 0) {
@@ -216,6 +286,8 @@ class PlaybackController extends Notifier<PlaybackState> {
       );
       await progressRepo.recordHistory(entry.id);
       _startProgressTimer();
+      // 通知栏在"打开完成"之后才推：太早推会先闪一条没有时长的空条目。
+      _publishAudio();
     } catch (e) {
       _opening = false;
       // 权限被收回时给一句能照做的话，不要拼上 "无法打开：" 这种前缀。
@@ -303,6 +375,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
     state = state.copyWith(position: clamped);
     await _engine.seek(clamped);
+    _publishAudio();
     unawaited(flushProgress());
   }
 
@@ -349,6 +422,7 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   Future<void> _onCompleted() async {
     await flushProgress(forceCompleted: true);
+    _publishAudio(completed: true);
     if (state.canNext) {
       await next();
     }
@@ -438,6 +512,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     _startProgressTimerStop();
     await _engine.pause();
     state = const PlaybackState();
+    _audio?.publishIdle();
   }
 }
 

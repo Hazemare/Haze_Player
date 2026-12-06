@@ -23,8 +23,12 @@ import java.util.concurrent.Executors
  *
  * 朗读/播放走 detachFd：把 fd 交给 Dart，由 mpv 通过 /proc/self/fd/N 直接读，
  * 避免把整个文件代理一遍造成吞吐瓶颈。
+ *
+ * 继承 AudioServiceActivity 而不是 FlutterActivity：媒体通知要求 Dart 侧与前台
+ * Service 共用同一个 FlutterEngine，audio_service 只能在它自己的 Activity 基类里
+ * 装好那套共享引擎。configureFlutterEngine 照旧可用，通道不受影响。
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : com.ryanheise.audioservice.AudioServiceActivity() {
 
     companion object {
         private const val CHANNEL = "com.hazemare.pureplayer/storage"
