@@ -22,12 +22,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
 
   void _play(List<MediaEntry> queue, int index) {
     final MediaEntry entry = queue[index];
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => PlayerPage(entry: entry, queue: queue),
-      ),
-    );
+    openPlayer(context, entry, queue);
   }
 
   @override

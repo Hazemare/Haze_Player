@@ -26,12 +26,7 @@ class MiniPlayerBar extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(HazeSpacing.sm, 0, HazeSpacing.sm, HazeSpacing.xs),
       child: PressableScale(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            fullscreenDialog: true,
-            builder: (_) => PlayerPage(entry: state.current!, queue: state.queue),
-          ),
-        ),
+        onTap: () => openPlayer(context, state.current!, state.queue),
         child: GlassSurface(
           radius: HazeRadius.md,
           blur: 26,

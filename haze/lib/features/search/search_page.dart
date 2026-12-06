@@ -190,16 +190,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           separatorBuilder: (BuildContext c, int i) =>
                               const HazeDivider(indent: HazeSpacing.lg),
                           itemBuilder: (BuildContext context, int index) {
-                            final MediaEntry e = results[index];
-                            return _ResultRow(
-                              entry: e,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  fullscreenDialog: true,
-                                  builder: (_) => PlayerPage(entry: e, queue: results),
-                                ),
-                              ),
-                            );
+                              final MediaEntry e = results[index];
+                              return _ResultRow(
+                                entry: e,
+                                onTap: () => openPlayer(context, e, results),
+                              );
                           },
                         ),
             ),

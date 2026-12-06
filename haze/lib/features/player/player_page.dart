@@ -20,6 +20,23 @@ import '../../domain/enums.dart';
 import '../../player/playback_controller.dart';
 import '../../player/player_engine.dart';
 
+/// 打开全屏播放页。
+///
+/// **必须走 rootNavigator。** 走分支 Navigator 的话，播放页只占外壳 Scaffold 的 body 区域，
+/// 底部的迷你播放条与 Tab 栏仍然露在下面（真机实测过，就是这个样子）。
+Future<void> openPlayer(
+  BuildContext context,
+  MediaEntry entry,
+  List<MediaEntry> queue,
+) {
+  return Navigator.of(context, rootNavigator: true).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => PlayerPage(entry: entry, queue: queue),
+    ),
+  );
+}
+
 /// 全屏播放页。
 ///
 /// 控制层自己画（不用 media_kit 自带的 controls），因为这套 UI 需要苹果味、

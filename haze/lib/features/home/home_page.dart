@@ -73,12 +73,7 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
   }
 
   void _play(MediaEntry entry, List<MediaEntry> queue) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => PlayerPage(entry: entry, queue: queue),
-      ),
-    );
+    openPlayer(context, entry, queue);
   }
 
   @override
@@ -90,10 +85,12 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
     final List<Playlist> lists =
         ref.watch(playlistsProvider).asData?.value ?? const <Playlist>[];
 
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: haze.background,
-      drawer: const _HazeDrawer(),
+    return Stack(
+      children: <Widget>[
+        Scaffold(
+          key: _scaffoldKey,
+          backgroundColor: haze.background,
+          drawer: const _HazeDrawer(),
       onDrawerChanged: (bool open) {
         if (open) {
           _menuController.forward();
@@ -111,22 +108,9 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
-                    PressableScale(
-                      onTap: _toggleDrawer,
-                      scale: 0.9,
-                      child: SizedBox(
-                        width: 40,
-                        height: 40,
-                        child: Center(
-                          child: AnimatedIcon(
-                            icon: AnimatedIcons.menu_arrow,
-                            progress: _menuController,
-                            color: haze.label,
-                            size: 24,
-                          ),
-                        ),
-                      ),
-                    ),
+                    // 汉堡按钮被提到 Stack 顶层（见 build 末尾），
+                    // 这里只留等宽占位，保证标题位置不跳。
+                    const SizedBox(width: 40),
                     const SizedBox(width: HazeSpacing.sm),
                     Expanded(
                       child: Padding(
@@ -265,6 +249,29 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
           ],
         ),
       ),
+        ),
+        // 汉堡按钮画在 Stack 最上层：抽屉弹出时它仍在面板之上，不会被盖住。
+        Positioned(
+          left: HazeSpacing.md,
+          top: MediaQuery.viewPaddingOf(context).top + HazeSpacing.sm,
+          child: PressableScale(
+            onTap: _toggleDrawer,
+            scale: 0.9,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Center(
+                child: AnimatedIcon(
+                  icon: AnimatedIcons.menu_arrow,
+                  progress: _menuController,
+                  color: haze.label,
+                  size: 24,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -402,7 +409,9 @@ class _ContinueCard extends StatelessWidget {
               style: type.subheadline.copyWith(color: haze.label, fontWeight: FontWeight.w600),
             ),
             Text(
-              '剩余 ${formatRemaining(entry.position, entry.duration)}',
+              // 用 remaining + formatDuration，不要用 formatRemaining——
+              // 后者自带负号（播放器里表示"-12:34"倒计时），配上"剩余"会变成"剩余 -0:00"。
+              '剩余 ${formatDuration(entry.remaining)}',
               style: type.caption,
             ),
           ],
@@ -425,7 +434,7 @@ class _HazeDrawer extends StatelessWidget {
     // 抽屉的开合进度由 Scaffold.onDrawerChanged 驱动汉堡图标的形变。
     return Drawer(
       backgroundColor: haze.isDark ? const Color(0xFF141416) : haze.surface,
-      width: MediaQuery.sizeOf(context).width * 0.72,
+      width: MediaQuery.sizeOf(context).width * 0.84,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
