@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -42,7 +43,13 @@ class PlayerEngine {
     _player = Player();
     video = VideoController(_player);
     _errorSub = _player.stream.error.listen((String message) {
+      debugPrint('[mpv] ERROR: $message');
       _errors.add(message);
+    });
+    // mpv 的原生日志默认不进 logcat。播放失败时如果只剩"没有进度"这种现象，
+    // 排查等于盲猜；订阅 log 流后，打开失败 / 解码器缺失 / fd 不可读都能直接看到原因。
+    _logSub = _player.stream.log.listen((PlayerLog log) {
+      debugPrint('[mpv] ${log.prefix}: ${log.text}');
     });
   }
 
@@ -50,6 +57,7 @@ class PlayerEngine {
   late final VideoController video;
   final StreamController<String> _errors = StreamController<String>.broadcast();
   StreamSubscription<String>? _errorSub;
+  StreamSubscription<PlayerLog>? _logSub;
 
   int? _openFd;
 
@@ -73,7 +81,11 @@ class PlayerEngine {
   Future<void> open(PlayableTarget target, {Duration startAt = Duration.zero, bool autoPlay = true}) async {
     _releaseFd();
     _openFd = target.releaseFd;
+    debugPrint('[engine] open uri=${target.uri} fd=${target.releaseFd} startAt=$startAt');
     await _player.open(Media(target.uri), play: autoPlay);
+    debugPrint(
+      '[engine] open 返回 · duration=${_player.state.duration} playing=${_player.state.playing}',
+    );
     if (startAt > Duration.zero) {
       // 有些容器在首帧之前 seek 会被忽略，等到有 duration 再定位更稳。
       await _seekWhenReady(startAt);
@@ -193,6 +205,7 @@ class PlayerEngine {
   Future<void> dispose() async {
     _releaseFd();
     await _errorSub?.cancel();
+    await _logSub?.cancel();
     await _errors.close();
     await _player.dispose();
   }

@@ -210,7 +210,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           treeUri: entry.treeUri,
           documentId: docId,
         );
-        return PlayableTarget(uri: doc.playablePath, releaseFd: doc.fd);
+        return PlayableTarget(uri: doc.playableUri, releaseFd: doc.fd);
       case SourceKind.webdav:
       case SourceKind.dlna:
       case SourceKind.httpDir:

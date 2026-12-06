@@ -55,7 +55,12 @@ class OpenedDocument {
   final int fd;
   final int size;
 
-  String get playablePath => '/proc/self/fd/$fd';
+  /// mpv 的 fd 输入协议。注意不是文件路径。
+  ///
+  /// **不能用 `/proc/self/fd/N`。** 真机实测：分区存储下那个路径会 `errno 13` ——
+  /// 内核在解析符号链接时会按真实路径重新打开，等于绕回了被拒绝的存储路径。
+  /// `fd://` 是让 mpv 直接复用这个已打开的描述符，不经过路径查找。
+  String get playableUri => 'fd://$fd';
 }
 
 /// 与 `MainActivity` 里的 SAF 通道对接。
