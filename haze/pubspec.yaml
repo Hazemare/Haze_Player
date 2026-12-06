@@ -64,3 +64,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # 字体必须内置：真机上把系统字体换成楷体后，连 sans-serif 族都被替换，
+  # fontFamilyFallback 也不会被触发（fallback 只在主字体缺字时才生效）。
+  # Inter 负责拉丁与数字，NotoSansSC 子集负责中文；靠"Inter 缺中文字形"自然回退。
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: NotoSansSC
+      fonts:
+        - asset: assets/fonts/NotoSansSC-subset.ttf

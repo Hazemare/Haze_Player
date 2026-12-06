@@ -10,3 +10,7 @@ hello_flutter/
 # 系统
 Thumbs.db
 .DS_Store
+
+# 字体源文件（17MB），需要改字符集时按 hint 重新下载
+haze/tool/fonts-src/
+

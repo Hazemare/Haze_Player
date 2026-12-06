@@ -5,26 +5,22 @@ import 'haze_colors.dart';
 
 /// 字体策略。
 ///
-/// **主字体必须显式指定，不能留给系统默认。** 实测在 HyperOS 上把系统字体换成楷体后，
-/// Flutter 的中文全部变成楷体：因为系统默认字体本身含有中文字形，Skia 根本不会走到
-/// `fontFamilyFallback` 那一步——fallback 只在**主字体缺字**时才生效。
+/// **必须内置字体，不能依赖系统字体。** 实测在 HyperOS 上把系统字体换成楷体后：
+/// ① `fontFamilyFallback` 完全无效 —— 它只在**主字体缺字**时才触发，
+///    而系统字体本身含有全部中文字形，永远走不到回退；
+/// ② 即使显式写 `fontFamily: 'sans-serif'` 也没用 —— 换字体时替换的是整张字体表，
+///    `sans-serif` 族本身也指向了楷体。
 ///
-/// 这里把主字体钉到 Android 的 `sans-serif` 族，并保留一条无衬线链兜底，
-/// 让 App 的观感不被用户的系统字体选择带偏。
+/// 所以这里用内置的 Inter（拉丁/数字）+ NotoSansSC（中文子集），
+/// 靠"Inter 没有中文字形"这一点自然回退到中文字体，与系统字体彻底解耦。
 abstract final class HazeFonts {
-  /// 主字体族。Android 的 fonts.xml 里 "sans-serif" 是必定存在的通用无衬线族。
-  static const String primary = 'sans-serif';
+  /// 主字体：拉丁字母与数字。
+  static const String primary = 'Inter';
 
-  static const List<String> cjkFallback = <String>[
-    'MiSans',
-    'MiSans VF',
-    'HarmonyOS Sans SC',
-    'Noto Sans CJK SC',
-    'Noto Sans SC',
-    'Source Han Sans SC',
-    'Droid Sans Fallback',
-    'sans-serif',
-  ];
+  /// 中文字体（GB2312 子集，3.9 MB）。Inter 缺中文字形时回退到这里。
+  static const String cjk = 'NotoSansSC';
+
+  static const List<String> cjkFallback = <String>[cjk];
 }
 
 /// iOS 语义字号与字重。
