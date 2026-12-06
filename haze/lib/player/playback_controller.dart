@@ -311,19 +311,32 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// 把当前位置写进数据库。暂停、切后台、关闭播放器、播放完成时都必须调它，
   /// 否则"退出应用自动保存进度"这条需求会在进程被系统杀掉时失效。
+  ///
+  /// **不能因为"时长未知"就不保存。** 早期版本这里有一句
+  /// `if (total <= 0) return;`，而 `fd://` 给 mpv 的是无长度流、常常拿不到时长，
+  /// 结果只有第一次（恰好有 duration 时）存成功，之后再退出全部丢失。
+  /// 现在时长未知时按"已知的最大值"兜底写入，至少位置不会丢。
   Future<void> flushProgress({bool forceCompleted = false}) async {
     final MediaEntry? entry = state.current;
     if (entry == null) return;
-    final Duration total = state.duration > Duration.zero ? state.duration : entry.duration;
-    if (total.inMilliseconds <= 0) return;
+
+    final Duration total = <Duration>[
+      state.duration,
+      entry.duration,
+      state.position,
+    ].reduce((Duration a, Duration b) => a > b ? a : b);
+
+    // 位置和时长都还是 0，说明一次都没播起来，没有可存的进度。
+    if (state.position <= Duration.zero && total <= Duration.zero) return;
 
     final AppSettings settings = ref.read(settingsProvider);
     final bool completed = forceCompleted ||
-        ProgressRepository.isCompleted(
-          position: state.position,
-          duration: total,
-          threshold: settings.resumeThreshold,
-        );
+        (total > Duration.zero &&
+            ProgressRepository.isCompleted(
+              position: state.position,
+              duration: total,
+              threshold: settings.resumeThreshold,
+            ));
 
     await ref.read(progressRepositoryProvider).save(
           mediaId: entry.id,
