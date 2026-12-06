@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../platform/storage_channel.dart';
 
@@ -50,8 +51,10 @@ abstract final class AudioTagReader {
         trackNo: meta.trackNumber,
         durationMs: meta.duration?.inMilliseconds,
       );
-    } catch (_) {
+    } catch (e) {
       // 标签解析失败不该影响入库：文件照收，只是没有专辑/艺术家信息。
+      // 但要留下可诊断的痕迹，否则"全部失败"会变成一个没有线索的黑盒。
+      debugPrint('[tags] 读取失败 $documentId → $e');
       return null;
     } finally {
       if (doc != null) {

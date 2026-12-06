@@ -1,14 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/db/database.dart';
+import '../../data/db/db_provider.dart';
 import '../../data/models/media_entry.dart';
 import '../../data/repo/playlist_repo.dart';
 import '../../design/components.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../source/local/metadata_backfill.dart';
 import '../browse/browse_page.dart';
 import '../browse/import_controller.dart';
 import '../library_music/music_library_page.dart';
@@ -34,6 +38,23 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
     vsync: this,
     duration: HazeDuration.base,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    // 启动后补读历史条目的音频标签：老数据入库时还没有标签读取，
+    // 用户不必为此重扫整个文件夹。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final container = ProviderScope.containerOf(context, listen: false);
+      unawaited(
+        MetadataBackfill(container.read(databaseProvider)).run().catchError((Object e) {
+          debugPrint('[backfill] 异常：$e');
+          return 0;
+        }),
+      );
+    });
+  }
 
   @override
   void dispose() {
