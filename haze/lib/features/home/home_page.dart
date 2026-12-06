@@ -20,9 +20,9 @@ import '../player/player_page.dart';
 import '../playlists/playlists_page.dart';
 import '../settings/settings_page.dart';
 
-/// 首页：继续播放 / 我的收藏 / 播放列表 三张卡片，外加文件夹浏览入口。
+/// 首页：继续播放 / 我的收藏 / 播放列表 三张卡片，外加资料库入口。
 ///
-/// 左上角是汉堡按钮，点下去图标过渡成左箭头、抽屉从右侧滑出。
+/// 左上角是汉堡按钮，点下去图标过渡成左箭头、抽屉从左侧滑出。
 /// 抽屉挂在首页自己的 Scaffold 上（而不是外壳那个），这样切到搜索 Tab 时
 /// 它天然不存在，不用额外维护开关状态。
 class HomePage extends ConsumerStatefulWidget {
@@ -65,10 +65,10 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
   void _toggleDrawer() {
     final ScaffoldState? scaffold = _scaffoldKey.currentState;
     if (scaffold == null) return;
-    if (scaffold.isEndDrawerOpen) {
-      scaffold.closeEndDrawer();
+    if (scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
     } else {
-      scaffold.openEndDrawer();
+      scaffold.openDrawer();
     }
   }
 
@@ -93,8 +93,8 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: haze.background,
-      endDrawer: const _HazeDrawer(),
-      onEndDrawerChanged: (bool open) {
+      drawer: const _HazeDrawer(),
+      onDrawerChanged: (bool open) {
         if (open) {
           _menuController.forward();
         } else {
@@ -412,7 +412,7 @@ class _ContinueCard extends StatelessWidget {
   }
 }
 
-/// 右侧滑出的抽屉。
+/// 左侧滑出的抽屉。
 class _HazeDrawer extends StatelessWidget {
   const _HazeDrawer();
 
@@ -422,7 +422,7 @@ class _HazeDrawer extends StatelessWidget {
     final type = HazeType.of(context);
     final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
 
-    // 抽屉的开合进度由 Scaffold.onEndDrawerChanged 驱动汉堡图标的形变。
+    // 抽屉的开合进度由 Scaffold.onDrawerChanged 驱动汉堡图标的形变。
     return Drawer(
       backgroundColor: haze.isDark ? const Color(0xFF141416) : haze.surface,
       width: MediaQuery.sizeOf(context).width * 0.72,
