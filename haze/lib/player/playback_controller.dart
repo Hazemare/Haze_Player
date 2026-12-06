@@ -4,12 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../core/media_types.dart';
 import '../data/db/database.dart';
 import '../data/models/media_entry.dart';
 import '../data/prefs/settings.dart';
 import '../data/repo/progress_repo.dart';
 import '../domain/enums.dart';
-import '../platform/storage_channel.dart';
+import '../gateway/local_gateway.dart';
 import 'player_engine.dart';
 
 final engineProvider = Provider<PlayerEngine>((Ref ref) {
@@ -206,11 +207,15 @@ class PlaybackController extends Notifier<PlaybackState> {
         if (docId.isEmpty) {
           throw StateError('条目缺少文档句柄，请重新扫描该文件夹');
         }
-        final OpenedDocument doc = await StorageChannel.openDocument(
+        // 走本地 HTTP 网关而不是 fd://：只有带 Content-Length 与 Range 的 URL
+        // 才能让 mpv 拿到时长并 seek（fd:// 是无长度流，进度条会永远 0:00）。
+        final Uri url = await LocalGateway.instance.register(
           treeUri: entry.treeUri,
           documentId: docId,
+          size: entry.sizeBytes,
+          mime: MediaTypes.mimeFor(entry.ext),
         );
-        return PlayableTarget(uri: doc.playableUri, releaseFd: doc.fd);
+        return PlayableTarget(uri: url.toString());
       case SourceKind.webdav:
       case SourceKind.dlna:
       case SourceKind.httpDir:

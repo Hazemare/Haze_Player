@@ -53,6 +53,14 @@ class MainActivity : FlutterActivity() {
                         call.argument<Int>("maxBytes") ?: 262144
                     )
                 }
+                "readRange" -> runIo(result) {
+                    readRange(
+                        call.argument("treeUri")!!,
+                        call.argument("documentId")!!,
+                        (call.argument<Number>("offset") ?: 0).toLong(),
+                        (call.argument<Number>("length") ?: 262144).toInt()
+                    )
+                }
                 "releaseFd" -> {
                     val fd = (call.argument<Int>("fd")) ?: -1
                     openFds.remove(fd)?.close()
@@ -196,6 +204,32 @@ class MainActivity : FlutterActivity() {
             return buffer.copyOf(total)
         }
         throw IllegalStateException("无法读取文档：$documentId")
+    }
+
+    /**
+     * 从 [offset] 起读 [length] 字节。
+     *
+     * 供本地 HTTP 网关做 Range 续传用。为什么不把 fd 交给 mpv 直接读：
+     * `fd://` 是无长度流，mpv 拿不到时长也就不能 seek —— 播放器会卡在 0:00 且进度条拖不动。
+     * 走 HTTP 才有 Content-Length 和 Range，mpv 才能正确 seek。
+     */
+    private fun readRange(treeUri: String, documentId: String, offset: Long, length: Int): ByteArray {
+        val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUri), documentId)
+        val pfd = contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("无法打开文档：$documentId")
+        pfd.use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).use { input ->
+                input.channel.position(offset)
+                val buffer = ByteArray(length)
+                var total = 0
+                while (total < length) {
+                    val read = input.read(buffer, total, length - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                return buffer.copyOf(total)
+            }
+        }
     }
 
     private fun treeDisplayName(treeUri: String): String {

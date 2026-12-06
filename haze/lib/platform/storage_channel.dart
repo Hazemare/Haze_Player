@@ -119,6 +119,23 @@ abstract final class StorageChannel {
     );
   }
 
+  /// 从 [offset] 起读 [length] 字节，供本地 HTTP 网关做 Range 响应。
+  static Future<Uint8List> readRange({
+    required String treeUri,
+    required String documentId,
+    required int offset,
+    required int length,
+  }) async {
+    final Uint8List? bytes =
+        await _channel.invokeMethod<Uint8List>('readRange', <String, Object?>{
+      'treeUri': treeUri,
+      'documentId': documentId,
+      'offset': offset,
+      'length': length,
+    });
+    return bytes ?? Uint8List(0);
+  }
+
   static Future<void> releaseFd(int fd) async {
     await _channel.invokeMethod<void>('releaseFd', <String, Object?>{'fd': fd});
   }
