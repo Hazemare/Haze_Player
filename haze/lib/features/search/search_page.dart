@@ -7,6 +7,7 @@ import '../../data/models/media_entry.dart';
 import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../../domain/enums.dart';
 import '../browse/import_controller.dart';
 import '../player/player_page.dart';
@@ -88,7 +89,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       ),
                       child: Row(
                         children: <Widget>[
-                          Icon(Icons.search_rounded, size: 18, color: haze.labelTertiary),
+                          HazeIcon(HazeIcons.search, size: 18, color: haze.labelTertiary),
                           const SizedBox(width: HazeSpacing.sm),
                           Expanded(
                             child: TextField(
@@ -113,7 +114,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                 _controller.clear();
                                 setState(() => _query = '');
                               },
-                              child: Icon(Icons.cancel_rounded,
+                              child: HazeIcon(HazeIcons.close,
                                   size: 16, color: haze.labelTertiary),
                             ),
                         ],
@@ -175,13 +176,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             Expanded(
               child: q.isEmpty
                   ? const HazeEmptyState(
-                      icon: Icons.search_rounded,
+                      icon: HazeIcons.search,
                       title: '输入关键词开始搜索',
                       description: '可以按文件类型筛选，结果只显示匹配的条目。',
                     )
                   : results.isEmpty
                       ? const HazeEmptyState(
-                          icon: Icons.search_off_rounded,
+                          icon: HazeIcons.searchOff,
                           title: '没有找到匹配项',
                         )
                       : ListView.separated(
@@ -267,8 +268,8 @@ class _ResultRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(HazeRadius.xs),
                 color: haze.surfaceTertiary,
               ),
-              child: Icon(
-                isAudio ? Icons.music_note_rounded : Icons.movie_outlined,
+              child: HazeIcon(
+                isAudio ? HazeIcons.musicNote : HazeIcons.film,
                 size: 20,
                 color: haze.labelTertiary,
               ),

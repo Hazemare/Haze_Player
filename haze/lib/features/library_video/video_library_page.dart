@@ -6,6 +6,7 @@ import '../../data/models/media_entry.dart';
 import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../browse/import_controller.dart';
 import '../player/player_page.dart';
 
@@ -42,7 +43,7 @@ class VideoLibraryPage extends ConsumerWidget {
                 subtitle: items.isEmpty ? null : '${items.length} 个视频',
                 actions: <Widget>[
                   HazeCircleButton(
-                    icon: Icons.add_rounded,
+                    icon: HazeIcons.plus,
                     onTap: () => _import(context, ref),
                   ),
                 ],
@@ -59,12 +60,12 @@ class VideoLibraryPage extends ConsumerWidget {
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: HazeEmptyState(
-                  icon: Icons.video_library_outlined,
+                  icon: HazeIcons.videoLibrary,
                   title: '还没有视频',
                   description: '选择一个文件夹，Haze 会自动识别里面的视频与音频并收进库里。',
                   action: HazePrimaryButton(
                     label: '扫描文件夹',
-                    icon: Icons.add_rounded,
+                    icon: HazeIcons.plus,
                     onTap: () => _import(context, ref),
                   ),
                 ),
@@ -189,8 +190,8 @@ class _VideoCard extends StatelessWidget {
                       ),
                     ),
                     child: Center(
-                      child: Icon(
-                        Icons.movie_creation_outlined,
+                      child: HazeIcon(
+                        HazeIcons.film,
                         size: 22,
                         color: haze.labelTertiary,
                       ),

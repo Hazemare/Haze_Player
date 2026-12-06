@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'glass.dart';
 import 'haze_colors.dart';
 import 'haze_theme.dart';
+import 'icons.dart';
 
 /// iOS 式点击反馈：按下轻微缩小 + 变暗，抬手回弹。没有水波纹。
 class PressableScale extends StatefulWidget {
@@ -177,7 +178,7 @@ class HazeCircleButton extends StatelessWidget {
     this.iconColor,
   });
 
-  final IconData icon;
+  final HazeIconData icon;
   final VoidCallback? onTap;
   final double size;
   final bool glass;
@@ -194,7 +195,7 @@ class HazeCircleButton extends StatelessWidget {
       width: size,
       height: size,
       child: Center(
-        child: Icon(icon, size: size * 0.48, color: iconColor ?? haze.label),
+        child: HazeIcon(icon, size: size * 0.44, color: iconColor ?? haze.label),
       ),
     );
 
@@ -231,7 +232,7 @@ class HazeEmptyState extends StatelessWidget {
     this.action,
   });
 
-  final IconData icon;
+  final HazeIconData icon;
   final String title;
   final String? description;
   final Widget? action;
@@ -253,7 +254,7 @@ class HazeEmptyState extends StatelessWidget {
                 shape: BoxShape.circle,
                 color: haze.surface.withValues(alpha: haze.isDark ? 0.6 : 1),
               ),
-              child: Icon(icon, size: 30, color: haze.labelTertiary),
+              child: HazeIcon(icon, size: 30, color: haze.labelTertiary),
             ),
             const SizedBox(height: HazeSpacing.lg),
             Text(title, style: type.headline, textAlign: TextAlign.center),
@@ -291,7 +292,7 @@ class HazePrimaryButton extends StatelessWidget {
 
   final String label;
   final VoidCallback? onTap;
-  final IconData? icon;
+  final HazeIconData? icon;
   final bool expanded;
 
   @override
@@ -312,7 +313,7 @@ class HazePrimaryButton extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
             if (icon != null) ...<Widget>[
-              Icon(icon, size: 17, color: Colors.white),
+              HazeIcon(icon!, size: 17, color: Colors.white),
               const SizedBox(width: HazeSpacing.sm),
             ],
             Text(
@@ -338,7 +339,7 @@ class HazeSecondaryButton extends StatelessWidget {
 
   final String label;
   final VoidCallback? onTap;
-  final IconData? icon;
+  final HazeIconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -358,7 +359,7 @@ class HazeSecondaryButton extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
               if (icon != null) ...<Widget>[
-                Icon(icon, size: 17, color: haze.label),
+                HazeIcon(icon!, size: 17, color: haze.label),
                 const SizedBox(width: HazeSpacing.sm),
               ],
               Text(label, style: type.headline.copyWith(fontSize: 16)),

@@ -4,20 +4,21 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import 'mini_player.dart';
 
 class _TabSpec {
   const _TabSpec({required this.label, required this.icon, required this.activeIcon});
   final String label;
-  final IconData icon;
-  final IconData activeIcon;
+  final HazeIconData icon;
+  final HazeIconData activeIcon;
 }
 
 /// v2 的 Tab 只有首页与搜索：设置/关于进抽屉，浏览从首页进，
 /// 视频不再有独立入口（视频只从浏览与系统调用进来）。
 const List<_TabSpec> _tabs = <_TabSpec>[
-  _TabSpec(label: '首页', icon: Icons.home_outlined, activeIcon: Icons.home_rounded),
-  _TabSpec(label: '搜索', icon: Icons.search_rounded, activeIcon: Icons.search_rounded),
+  _TabSpec(label: '首页', icon: HazeIcons.home, activeIcon: HazeIcons.homeFilled),
+  _TabSpec(label: '搜索', icon: HazeIcons.search, activeIcon: HazeIcons.search),
 ];
 
 class HomeShell extends StatelessWidget {
@@ -93,7 +94,7 @@ class _TabButton extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(selected ? spec.activeIcon : spec.icon, size: 23, color: color),
+          HazeIcon(selected ? spec.activeIcon : spec.icon, size: 23, color: color),
           const SizedBox(height: 3),
           Text(
             spec.label,

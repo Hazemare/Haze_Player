@@ -16,6 +16,7 @@ import '../../design/components.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../../domain/enums.dart';
 import '../../player/playback_controller.dart';
 import '../../player/player_engine.dart';
@@ -277,8 +278,8 @@ class _AudioStage extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: Icon(
-                      Icons.music_note_rounded,
+                    child: HazeIcon(
+                      HazeIcons.musicNote,
                       size: 72,
                       color: Colors.white.withValues(alpha: 0.34),
                     ),
@@ -516,7 +517,7 @@ class _Controls extends ConsumerWidget {
               child: Row(
                 children: <Widget>[
                   HazeCircleButton(
-                    icon: Icons.arrow_back_ios_new_rounded,
+                    icon: HazeIcons.chevronLeft,
                     size: 40,
                     // 播放器背后永远是深色画面，所以底色用淡白玻璃、图标用纯白。
                     // 之前这里写的是黑色 scrim + 主题图标色（浅色主题下是近黑），
@@ -548,7 +549,7 @@ class _Controls extends ConsumerWidget {
                     ),
                   ),
                   HazeCircleButton(
-                    icon: Icons.screen_rotation_rounded,
+                    icon: HazeIcons.rotate,
                     size: 40,
                     scrim: Colors.white.withValues(alpha: 0.16),
                     iconColor: Colors.white,
@@ -732,13 +733,13 @@ class _TransportRow extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: <Widget>[
         _RoundIcon(
-          icon: Icons.skip_previous_rounded,
+          icon: HazeIcons.skipPrevious,
           size: 30,
           onTap: state.canPrevious || state.position > Duration.zero ? onPrevious : null,
         ),
         const SizedBox(width: 24),
         _RoundIcon(
-          icon: Icons.replay_10_rounded,
+          seekForward: false,
           size: 28,
           onTap: () => onSeekBy(const Duration(seconds: -10)),
         ),
@@ -749,8 +750,8 @@ class _TransportRow extends StatelessWidget {
             width: 64,
             height: 64,
             decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-            child: Icon(
-              state.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            child: HazeIcon(
+              state.playing ? HazeIcons.pause : HazeIcons.play,
               size: 36,
               color: Colors.black,
             ),
@@ -758,13 +759,13 @@ class _TransportRow extends StatelessWidget {
         ),
         const SizedBox(width: 16),
         _RoundIcon(
-          icon: Icons.forward_10_rounded,
+          seekForward: true,
           size: 28,
           onTap: () => onSeekBy(const Duration(seconds: 10)),
         ),
         const SizedBox(width: 24),
         _RoundIcon(
-          icon: Icons.skip_next_rounded,
+          icon: HazeIcons.skipNext,
           size: 30,
           onTap: state.canNext ? onNext : null,
         ),
@@ -774,24 +775,39 @@ class _TransportRow extends StatelessWidget {
 }
 
 class _RoundIcon extends StatelessWidget {
-  const _RoundIcon({required this.icon, required this.size, this.onTap});
+  const _RoundIcon({
+    required this.size,
+    this.icon,
+    this.seekForward,
+    this.onTap,
+  });
 
-  final IconData icon;
   final double size;
+
+  /// 普通图标。与 [seekForward] 二选一。
+  final HazeIconData? icon;
+
+  /// 非空时改画"快进/快退 10 秒"图标，true 表示快进（正放）。
+  ///
+  /// 单独一个开关是必要的：这类图标不是 [HazeIconData]（环里还要排秒数），
+  /// 但染色规则与 [onTap] 的禁用态绑定，只能留在本组件里统一决定。
+  final bool? seekForward;
+
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final Color color = onTap == null ? Colors.white24 : Colors.white;
+    final HazeIconData? glyph = icon;
+    final bool? seek = seekForward;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(8),
-        child: Icon(
-          icon,
-          size: size,
-          color: onTap == null ? Colors.white24 : Colors.white,
-        ),
+        child: seek == null
+            ? HazeIcon(glyph!, size: size, color: color)
+            : HazeSeek10Icon(seconds: 10, forward: seek, size: size, color: color),
       ),
     );
   }
@@ -1041,7 +1057,7 @@ class _SheetRow extends StatelessWidget {
         child: Row(
           children: <Widget>[
             Expanded(child: Text(label, style: type.body.copyWith(fontSize: 16))),
-            if (selected) Icon(Icons.check_rounded, size: 18, color: haze.accent),
+            if (selected) HazeIcon(HazeIcons.check, size: 18, color: haze.accent),
           ],
         ),
       ),

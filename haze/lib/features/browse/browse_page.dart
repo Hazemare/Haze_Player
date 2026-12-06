@@ -7,6 +7,7 @@ import '../../data/repo/media_repo.dart';
 import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import 'import_controller.dart';
 
 /// 浏览页：管理已添加的媒体来源（库），并从这里重新扫描。
@@ -60,7 +61,7 @@ class BrowsePage extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.only(left: HazeSpacing.sm),
                     child: HazeCircleButton(
-                      icon: Icons.arrow_back_ios_new_rounded,
+                      icon: HazeIcons.chevronLeft,
                       onTap: () => Navigator.of(context).maybePop(),
                     ),
                   ),
@@ -68,7 +69,7 @@ class BrowsePage extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.only(right: HazeSpacing.lg),
                     child: HazeCircleButton(
-                      icon: Icons.add_rounded,
+                      icon: HazeIcons.plus,
                       onTap: () => _add(context, ref),
                     ),
                   ),
@@ -116,12 +117,12 @@ class BrowsePage extends ConsumerWidget {
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: HazeEmptyState(
-                  icon: Icons.folder_open_rounded,
+                  icon: HazeIcons.folderOpen,
                   title: '还没有添加来源',
                   description: '选一个文件夹，Haze 会自动识别里面能播的音视频并收进库。',
                   action: HazePrimaryButton(
                     label: '选择文件夹',
-                    icon: Icons.add_rounded,
+                    icon: HazeIcons.plus,
                     onTap: () => _add(context, ref),
                   ),
                 ),
@@ -147,8 +148,8 @@ class BrowsePage extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(HazeRadius.xs),
                             color: haze.surfaceTertiary,
                           ),
-                          child: Icon(
-                            Icons.folder_rounded,
+                          child: HazeIcon(
+                            HazeIcons.folder,
                             size: 20,
                             color: haze.labelSecondary,
                           ),

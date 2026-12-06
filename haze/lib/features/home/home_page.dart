@@ -12,6 +12,7 @@ import '../../design/components.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../../source/local/metadata_backfill.dart';
 import '../browse/browse_page.dart';
 import '../browse/import_controller.dart';
@@ -184,7 +185,7 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
                           ),
                           child: Row(
                             children: <Widget>[
-                              Icon(Icons.queue_music_rounded, size: 20, color: haze.accent),
+                              HazeIcon(HazeIcons.playlist, size: 20, color: haze.accent),
                               const SizedBox(width: HazeSpacing.md),
                               Expanded(
                                 child: Text(
@@ -194,7 +195,7 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
                                   style: type.body.copyWith(fontSize: 15),
                                 ),
                               ),
-                              Icon(Icons.chevron_right_rounded,
+                              HazeIcon(HazeIcons.chevronRight,
                                   size: 18, color: haze.labelTertiary),
                             ],
                           ),
@@ -209,7 +210,7 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
                       padding: const EdgeInsets.symmetric(vertical: HazeSpacing.sm),
                       child: Row(
                         children: <Widget>[
-                          Icon(Icons.add_rounded, size: 18, color: haze.accent),
+                          HazeIcon(HazeIcons.plus, size: 18, color: haze.accent),
                           const SizedBox(width: HazeSpacing.sm),
                           Text(
                             '管理全部播放列表',
@@ -231,7 +232,7 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
                 children: <Widget>[
                   HazeSecondaryButton(
                     label: '音乐库',
-                    icon: Icons.library_music_rounded,
+                    icon: HazeIcons.musicLibrary,
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(builder: (_) => const MusicLibraryPage()),
                     ),
@@ -239,7 +240,7 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
                   const SizedBox(height: HazeSpacing.md),
                   HazeSecondaryButton(
                     label: '浏览文件夹',
-                    icon: Icons.folder_open_rounded,
+                    icon: HazeIcons.folderOpen,
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(builder: (_) => const BrowsePage()),
                     ),
@@ -267,11 +268,10 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
               width: 40,
               height: 40,
               child: Center(
-                child: AnimatedIcon(
-                  icon: AnimatedIcons.menu_arrow,
+                child: HazeMenuMorph(
                   progress: _menuController,
-                  color: haze.label,
                   size: 24,
+                  color: haze.label,
                 ),
               ),
             ),
@@ -384,10 +384,10 @@ class _ContinueCard extends StatelessWidget {
                           colors: <Color>[haze.surfaceTertiary, haze.surface],
                         ),
                       ),
-                      child: Icon(
+                      child: HazeIcon(
                         entry.kind.name == 'audio'
-                            ? Icons.music_note_rounded
-                            : Icons.movie_outlined,
+                            ? HazeIcons.musicNote
+                            : HazeIcons.film,
                         size: 22,
                         color: haze.labelTertiary,
                       ),
@@ -466,7 +466,7 @@ class _HazeDrawer extends StatelessWidget {
               ),
             ),
             _DrawerItem(
-              icon: Icons.settings_rounded,
+              icon: HazeIcons.settings,
               label: '设置',
               onTap: () {
                 Navigator.of(context).pop();
@@ -476,7 +476,7 @@ class _HazeDrawer extends StatelessWidget {
               },
             ),
             _DrawerItem(
-              icon: Icons.info_outline_rounded,
+              icon: HazeIcons.info,
               label: '关于',
               onTap: () {
                 Navigator.of(context).pop();
@@ -508,7 +508,7 @@ class _HazeDrawer extends StatelessWidget {
 class _DrawerItem extends StatelessWidget {
   const _DrawerItem({required this.icon, required this.label, required this.onTap});
 
-  final IconData icon;
+  final HazeIconData icon;
   final String label;
   final VoidCallback onTap;
 
@@ -525,7 +525,7 @@ class _DrawerItem extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            Icon(icon, size: 20, color: haze.labelSecondary),
+            HazeIcon(icon, size: 20, color: haze.labelSecondary),
             const SizedBox(width: HazeSpacing.md),
             Text(label, style: type.body.copyWith(fontSize: 16, color: haze.label)),
           ],

@@ -9,6 +9,7 @@ import '../../data/repo/playlist_repo.dart';
 import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../../domain/enums.dart';
 import '../browse/import_controller.dart';
 import '../player/player_page.dart';
@@ -45,7 +46,7 @@ class PlaylistsPage extends ConsumerWidget {
                 title: '播放列表',
                 actions: <Widget>[
                   HazeCircleButton(
-                    icon: Icons.add_rounded,
+                    icon: HazeIcons.plus,
                     onTap: () => _create(context, ref),
                   ),
                 ],
@@ -55,7 +56,7 @@ class PlaylistsPage extends ConsumerWidget {
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: HazeEmptyState(
-                  icon: Icons.queue_music_outlined,
+                  icon: HazeIcons.playlist,
                   title: '还没有播放列表',
                   description: '播放列表互相独立，可以把视频和音乐混在一起，按自己的方式排队。',
                 ),
@@ -94,7 +95,7 @@ class PlaylistsPage extends ConsumerWidget {
                                 ],
                               ),
                             ),
-                            child: const Icon(Icons.queue_music_rounded, size: 22),
+                            child: const HazeIcon(HazeIcons.playlist, size: 22),
                           ),
                           const SizedBox(width: HazeSpacing.md),
                           Expanded(
@@ -106,8 +107,8 @@ class PlaylistsPage extends ConsumerWidget {
                               ],
                             ),
                           ),
-                          Icon(
-                            Icons.chevron_right_rounded,
+                          HazeIcon(
+                            HazeIcons.chevronRight,
                             size: 20,
                             color: haze.labelTertiary,
                           ),
@@ -178,7 +179,7 @@ class PlaylistDetailPage extends ConsumerWidget {
               child: Row(
                 children: <Widget>[
                   HazeCircleButton(
-                    icon: Icons.arrow_back_ios_new_rounded,
+                    icon: HazeIcons.chevronLeft,
                     onTap: () => Navigator.of(context).maybePop(),
                   ),
                   const SizedBox(width: HazeSpacing.sm),
@@ -193,7 +194,7 @@ class PlaylistDetailPage extends ConsumerWidget {
                     ),
                   ),
                   HazeCircleButton(
-                    icon: Icons.add_rounded,
+                    icon: HazeIcons.plus,
                     onTap: () => _addItems(context, ref, playlist.id),
                   ),
                 ],
@@ -203,7 +204,7 @@ class PlaylistDetailPage extends ConsumerWidget {
             Expanded(
               child: entries.isEmpty
                   ? const HazeEmptyState(
-                      icon: Icons.playlist_add_rounded,
+                      icon: HazeIcons.playlistAdd,
                       title: '列表是空的',
                       description: '点右上角把视频或音乐加进来。',
                     )
@@ -227,8 +228,9 @@ class PlaylistDetailPage extends ConsumerWidget {
                             alignment: Alignment.centerRight,
                             padding: const EdgeInsets.only(right: HazeSpacing.xl),
                             color: haze.destructive.withValues(alpha: 0.85),
-                            child: const Icon(
-                              Icons.delete_outline_rounded,
+                            child: const HazeIcon(
+                              HazeIcons.trash,
+                              size: 24,
                               color: Colors.white,
                             ),
                           ),
@@ -299,10 +301,10 @@ class PlaylistDetailPage extends ConsumerWidget {
                               : '视频',
                           maxLines: 1,
                         ),
-                        leading: Icon(
+                        leading: HazeIcon(
                           m.kind == MediaKind.audio
-                              ? Icons.music_note_rounded
-                              : Icons.movie_outlined,
+                              ? HazeIcons.musicNote
+                              : HazeIcons.film,
                           size: 20,
                         ),
                         onTap: () async {
@@ -346,10 +348,10 @@ class _PlaylistRow extends StatelessWidget {
           ),
           child: Row(
             children: <Widget>[
-              Icon(
+              HazeIcon(
                 entry.kind == MediaKind.audio
-                    ? Icons.music_note_rounded
-                    : Icons.movie_outlined,
+                    ? HazeIcons.musicNote
+                    : HazeIcons.film,
                 size: 18,
                 color: haze.labelTertiary,
               ),
@@ -378,8 +380,8 @@ class _PlaylistRow extends StatelessWidget {
               const SizedBox(width: HazeSpacing.sm),
               ReorderableDragStartListener(
                 index: index,
-                child: Icon(
-                  Icons.drag_handle_rounded,
+                child: HazeIcon(
+                  HazeIcons.dragHandle,
                   size: 20,
                   color: haze.labelTertiary,
                 ),

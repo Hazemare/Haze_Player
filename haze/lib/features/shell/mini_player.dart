@@ -6,6 +6,7 @@ import '../../design/components.dart';
 import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../../player/playback_controller.dart';
 import '../player/player_page.dart';
 
@@ -68,8 +69,10 @@ class MiniPlayerBar extends ConsumerWidget {
                 highlightColor: Colors.transparent,
                 onPressed: () =>
                     ref.read(playbackControllerProvider.notifier).togglePlay(),
-                icon: Icon(
-                  state.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                icon: HazeIcon(
+                  state.playing ? HazeIcons.pause : HazeIcons.play,
+                  size: 26,
+                  color: haze.label,
                 ),
               ),
               IconButton(
@@ -80,7 +83,11 @@ class MiniPlayerBar extends ConsumerWidget {
                 onPressed: state.canNext
                     ? () => ref.read(playbackControllerProvider.notifier).next()
                     : null,
-                icon: const Icon(Icons.skip_next_rounded),
+                icon: HazeIcon(
+                  HazeIcons.skipNext,
+                  size: 24,
+                  color: state.canNext ? haze.label : haze.labelTertiary,
+                ),
               ),
             ],
           ),
@@ -130,8 +137,8 @@ class _Cover extends StatelessWidget {
           ],
         ),
       ),
-      child: Icon(
-        isVideo ? Icons.play_arrow_rounded : Icons.music_note_rounded,
+      child: HazeIcon(
+        isVideo ? HazeIcons.play : HazeIcons.musicNote,
         size: 18,
         color: Colors.white,
       ),

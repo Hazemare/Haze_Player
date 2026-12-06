@@ -7,6 +7,7 @@ import '../../data/repo/media_repo.dart';
 import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
+import '../../design/icons.dart';
 import '../browse/import_controller.dart';
 import '../player/player_page.dart';
 
@@ -75,7 +76,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: HazeEmptyState(
-                  icon: Icons.library_music_outlined,
+                  icon: HazeIcons.musicLibrary,
                   title: '还没有音乐',
                   description: '扫描一个包含音频的文件夹，会按专辑与艺术家自动归类。',
                 ),
@@ -218,8 +219,8 @@ class CoverArt extends StatelessWidget {
           ),
         ),
         child: Center(
-          child: Icon(
-            Icons.music_note_rounded,
+          child: HazeIcon(
+            HazeIcons.musicNote,
             size: 28,
             color: Colors.white.withValues(alpha: 0.28),
           ),
@@ -308,7 +309,7 @@ class AlbumDetailPage extends ConsumerWidget {
                 child: Row(
                   children: <Widget>[
                     HazeCircleButton(
-                      icon: Icons.arrow_back_ios_new_rounded,
+                      icon: HazeIcons.chevronLeft,
                       onTap: () => Navigator.of(context).maybePop(),
                     ),
                   ],
