@@ -46,6 +46,13 @@ class MainActivity : FlutterActivity() {
                 "pickDirectory" -> pickDirectory(result)
                 "listChildren" -> runIo(result) { listChildren(call.argument("treeUri")!!, call.argument("documentId")!!) }
                 "openDocument" -> runIo(result) { openDocument(call.argument("treeUri")!!, call.argument("documentId")!!) }
+                "readHead" -> runIo(result) {
+                    readHead(
+                        call.argument("treeUri")!!,
+                        call.argument("documentId")!!,
+                        call.argument<Int>("maxBytes") ?: 262144
+                    )
+                }
                 "releaseFd" -> {
                     val fd = (call.argument<Int>("fd")) ?: -1
                     openFds.remove(fd)?.close()
@@ -167,6 +174,28 @@ class MainActivity : FlutterActivity() {
         val raw = pfd.detachFd()
         openFds[raw] = pfd
         return mapOf("fd" to raw, "size" to size)
+    }
+
+    /**
+     * 读文件头若干字节。
+     *
+     * 标签解析（ID3 / FLAC / MP4 atoms）只需要开头一两百 KB。
+     * 为什么不在 Dart 侧用 fd：分区存储下 `/proc/self/fd/N` 会被内核按真实路径重新打开，
+     * 直接 Permission denied（真机实测 errno 13）。所以字节必须由原生侧读出来。
+     */
+    private fun readHead(treeUri: String, documentId: String, maxBytes: Int): ByteArray {
+        val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUri), documentId)
+        contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes) {
+                val read = input.read(buffer, total, maxBytes - total)
+                if (read <= 0) break
+                total += read
+            }
+            return buffer.copyOf(total)
+        }
+        throw IllegalStateException("无法读取文档：$documentId")
     }
 
     private fun treeDisplayName(treeUri: String): String {

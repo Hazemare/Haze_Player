@@ -251,21 +251,22 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
       ),
         ),
         // 汉堡按钮画在 Stack 最上层：抽屉弹出时它仍在面板之上，不会被盖住。
+        // 左边距与抽屉内容的 24 对齐，避免箭头压在抽屉标题上。
         Positioned(
-          left: HazeSpacing.md,
+          left: HazeSpacing.lg,
           top: MediaQuery.viewPaddingOf(context).top + HazeSpacing.sm,
           child: PressableScale(
             onTap: _toggleDrawer,
             scale: 0.9,
             child: SizedBox(
-              width: 40,
-              height: 40,
+              width: 44,
+              height: 44,
               child: Center(
                 child: AnimatedIcon(
                   icon: AnimatedIcons.menu_arrow,
                   progress: _menuController,
                   color: haze.label,
-                  size: 24,
+                  size: 22,
                 ),
               ),
             ),
@@ -442,7 +443,7 @@ class _HazeDrawer extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 HazeSpacing.xl,
-                HazeSpacing.xxl,
+                64,
                 HazeSpacing.xl,
                 HazeSpacing.xl,
               ),

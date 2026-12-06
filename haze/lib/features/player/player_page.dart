@@ -145,10 +145,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
           unawaited(ref.read(playbackControllerProvider.notifier).flushProgress());
         }
       },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: Stack(
-          children: <Widget>[
+      // 播放页整屏都是黑的，状态栏图标必须强制用浅色；
+      // 否则浅色主题下全局给的是深色图标，在黑色画面上一片看不见。
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(
+            children: <Widget>[
             Positioned.fill(
               child: entry.kind == MediaKind.audio
                   ? _AudioStage(title: entry.title, subtitle: entry.artistName)
@@ -198,6 +202,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
               ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -474,7 +479,13 @@ class _Controls extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.sm, vertical: HazeSpacing.xs),
               child: Row(
                 children: <Widget>[
-                  HazeCircleButton(icon: Icons.arrow_back_ios_new_rounded, onTap: onBack),
+                  HazeCircleButton(
+                    icon: Icons.arrow_back_ios_new_rounded,
+                    size: 36,
+                    // 毛玻璃叠在纯黑画面上等于没有，必须压实色底。
+                    scrim: Colors.black.withValues(alpha: 0.45),
+                    onTap: onBack,
+                  ),
                   const SizedBox(width: HazeSpacing.sm),
                   Expanded(
                     child: Column(
@@ -492,7 +503,12 @@ class _Controls extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  HazeCircleButton(icon: Icons.screen_rotation_rounded, onTap: onRotate),
+                  HazeCircleButton(
+                    icon: Icons.screen_rotation_rounded,
+                    size: 36,
+                    scrim: Colors.black.withValues(alpha: 0.45),
+                    onTap: onRotate,
+                  ),
                 ],
               ),
             ),

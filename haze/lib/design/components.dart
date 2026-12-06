@@ -163,6 +163,9 @@ class HazeDivider extends StatelessWidget {
 }
 
 /// 圆形玻璃图标按钮（后退、更多、关闭）。
+///
+/// [scrim] 用于"背后是深色画面"的场合（如全屏播放器）：毛玻璃叠在纯黑视频上
+/// 几乎不可见，必须压一层实色半透明底，图标才立得起来。
 class HazeCircleButton extends StatelessWidget {
   const HazeCircleButton({
     super.key,
@@ -170,12 +173,14 @@ class HazeCircleButton extends StatelessWidget {
     this.onTap,
     this.size = 32,
     this.glass = true,
+    this.scrim,
   });
 
   final IconData icon;
   final VoidCallback? onTap;
   final double size;
   final bool glass;
+  final Color? scrim;
 
   @override
   Widget build(BuildContext context) {
@@ -188,18 +193,26 @@ class HazeCircleButton extends StatelessWidget {
       ),
     );
 
-    return PressableScale(
-      onTap: onTap,
-      scale: 0.9,
-      child: glass
-          ? GlassSurface(
-              radius: size / 2,
-              blur: 18,
-              opacity: 0.12,
-              child: iconWidget,
-            )
-          : iconWidget,
-    );
+    Widget body;
+    if (scrim != null) {
+      body = Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: scrim, shape: BoxShape.circle),
+        child: iconWidget,
+      );
+    } else if (glass) {
+      body = GlassSurface(
+        radius: size / 2,
+        blur: 18,
+        opacity: 0.12,
+        child: iconWidget,
+      );
+    } else {
+      body = iconWidget;
+    }
+
+    return PressableScale(onTap: onTap, scale: 0.9, child: body);
   }
 }
 

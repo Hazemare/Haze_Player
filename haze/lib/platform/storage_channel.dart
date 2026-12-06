@@ -123,6 +123,24 @@ abstract final class StorageChannel {
     await _channel.invokeMethod<void>('releaseFd', <String, Object?>{'fd': fd});
   }
 
+  /// 读文件头 [maxBytes] 字节。
+  ///
+  /// 标签解析只需要开头一两百 KB。为什么不经 fd 在 Dart 里读：
+  /// 分区存储下 `/proc/self/fd/N` 会被内核按真实路径重新打开并拒绝（errno 13），
+  /// 所以字节必须由原生侧取出。
+  static Future<Uint8List> readHead({
+    required String treeUri,
+    required String documentId,
+    int maxBytes = 262144,
+  }) async {
+    final Uint8List? bytes = await _channel.invokeMethod<Uint8List>('readHead', <String, Object?>{
+      'treeUri': treeUri,
+      'documentId': documentId,
+      'maxBytes': maxBytes,
+    });
+    return bytes ?? Uint8List(0);
+  }
+
   static Future<String> treeDisplayName(String treeUri) async {
     final String? name = await _channel.invokeMethod<String>(
       'treeDisplayName',
