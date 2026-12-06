@@ -56,6 +56,7 @@ dependencies:
   flutter_slidable: ^5.2.0
   audio_metadata_reader: ^1.8.1
   flutter_svg: ^2.5.1
+  permission_handler: ^13.0.2
 
 dev_dependencies:
   flutter_test:

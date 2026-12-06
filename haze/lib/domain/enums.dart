@@ -14,6 +14,10 @@ enum SourceKind {
 
   /// SMB / Samba 共享，经由原生插件。
   smb,
+
+  /// 手机媒体库（MediaStore）。条目不是 SAF 文档，而是 content:// URI，
+  /// 由「发现」扫描后写入；读写都走 ContentResolver，不需要目录授权。
+  device,
 }
 
 extension SourceKindLabel on SourceKind {
@@ -23,9 +27,11 @@ extension SourceKindLabel on SourceKind {
         SourceKind.dlna => 'DLNA',
         SourceKind.httpDir => 'HTTP 目录',
         SourceKind.smb => 'SMB',
+        SourceKind.device => '本机媒体',
       };
 
-  bool get isRemote => this != SourceKind.localFolder;
+  bool get isRemote =>
+      this != SourceKind.localFolder && this != SourceKind.device;
 }
 
 /// 媒体大类。视频与音频在 UI 上完全分开，但共用一张表与同一套播放内核。

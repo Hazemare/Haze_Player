@@ -237,6 +237,19 @@ class PlaybackController extends Notifier<PlaybackState> {
           mime: MediaTypes.mimeFor(entry.ext),
         );
         return PlayableTarget(uri: url.toString());
+      case SourceKind.device:
+        // 「发现」扫来的本机媒体：条目里存的是 content:// URI（docId 列）。
+        // 同样交给网关，理由与 SAF 一致——content:// 直接给 mpv 也拿不到长度。
+        final String contentUri = entry.item.docId ?? '';
+        if (contentUri.isEmpty) {
+          throw StateError('条目缺少媒体句柄，请重新扫描媒体库');
+        }
+        final Uri url = await LocalGateway.instance.registerContentUri(
+          contentUri: contentUri,
+          size: entry.sizeBytes,
+          mime: MediaTypes.mimeFor(entry.ext),
+        );
+        return PlayableTarget(uri: url.toString());
       case SourceKind.webdav:
       case SourceKind.dlna:
       case SourceKind.httpDir:

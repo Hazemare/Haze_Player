@@ -14,10 +14,11 @@ class _TabSpec {
   final HazeIconData activeIcon;
 }
 
-/// v2 的 Tab 只有首页与搜索：设置/关于进抽屉，浏览从首页进，
-/// 视频不再有独立入口（视频只从浏览与系统调用进来）。
+/// v2 的 Tab：首页、发现、搜索。设置/关于进抽屉，浏览从首页进，
+/// 视频不再有独立入口（视频只从浏览、发现与系统调用进来）。
 const List<_TabSpec> _tabs = <_TabSpec>[
   _TabSpec(label: '首页', icon: HazeIcons.home, activeIcon: HazeIcons.homeFilled),
+  _TabSpec(label: '发现', icon: HazeIcons.compass, activeIcon: HazeIcons.compassFilled),
   _TabSpec(label: '搜索', icon: HazeIcons.search, activeIcon: HazeIcons.search),
 ];
 

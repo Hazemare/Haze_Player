@@ -57,6 +57,8 @@ abstract final class HazeIcons {
   static const HazeIconData playlistAdd = HazeIconData('playlistAdd');
   static const HazeIconData musicLibrary = HazeIconData('musicLibrary');
   static const HazeIconData videoLibrary = HazeIconData('videoLibrary');
+  static const HazeIconData compass = HazeIconData('compass');
+  static const HazeIconData compassFilled = HazeIconData('compassFilled');
 }
 
 /// 按语义渲染一个 SVG 图标。

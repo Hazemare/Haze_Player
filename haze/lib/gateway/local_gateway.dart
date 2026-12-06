@@ -4,21 +4,46 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../platform/media_store_channel.dart';
 import '../platform/storage_channel.dart';
 
 /// 向 mpv 暴露的一个媒体条目。
+///
+/// 两种来源共用一套 Range 逻辑：
+///   1. SAF 文档（[treeUri] + [documentId]）——用户在「浏览文件夹」里导入的目录树；
+///   2. content:// URI（[contentUri]）——「发现」扫到的 MediaStore 媒体。
+/// 差别只在"怎么读一段字节"，对 mpv 来说都是带长度和 Range 的普通 HTTP 资源。
 class _GatewaySource {
   _GatewaySource({
-    required this.treeUri,
-    required this.documentId,
+    this.treeUri,
+    this.documentId,
+    this.contentUri,
     required this.size,
     required this.mime,
   });
 
-  final String treeUri;
-  final String documentId;
+  final String? treeUri;
+  final String? documentId;
+  final String? contentUri;
   final int size;
   final String mime;
+
+  Future<Uint8List> readRange(int offset, int length) {
+    final String? content = contentUri;
+    if (content != null) {
+      return MediaStoreChannel.readRangeUri(
+        uri: content,
+        offset: offset,
+        length: length,
+      );
+    }
+    return StorageChannel.readRange(
+      treeUri: treeUri!,
+      documentId: documentId!,
+      offset: offset,
+      length: length,
+    );
+  }
 }
 
 /// 本地 HTTP 网关：把 SAF 里的文件用带 `Content-Length` 与 `Range` 的 HTTP 暴露给 mpv。
@@ -55,21 +80,45 @@ class LocalGateway {
     debugPrint('[gateway] 监听 127.0.0.1:${server.port}');
   }
 
-  /// 登记一个文件并返回可播放的 URL。
+  /// 登记一个 SAF 文件并返回可播放的 URL。
   Future<Uri> register({
     required String treeUri,
     required String documentId,
     required int size,
     required String mime,
   }) async {
-    await ensureStarted();
-    final String id = _randomHex(8);
-    _sources[id] = _GatewaySource(
+    return _publish(_GatewaySource(
       treeUri: treeUri,
       documentId: documentId,
       size: size,
       mime: mime,
-    );
+    ));
+  }
+
+  /// 登记一个 content:// 媒体（「发现」扫出来的本机媒体）。
+  ///
+  /// [size] 拿不到真实值时传 0：这里会补一次 stat。**这一步不能省**——
+  /// 长度是 0 就没有 Content-Length，mpv 又会退化成无长度流，时长和 seek 全失效。
+  Future<Uri> registerContentUri({
+    required String contentUri,
+    required int size,
+    required String mime,
+  }) async {
+    int realSize = size;
+    if (realSize <= 0) {
+      realSize = await MediaStoreChannel.statUri(contentUri);
+    }
+    return _publish(_GatewaySource(
+      contentUri: contentUri,
+      size: realSize,
+      mime: mime,
+    ));
+  }
+
+  Future<Uri> _publish(_GatewaySource source) async {
+    await ensureStarted();
+    final String id = _randomHex(8);
+    _sources[id] = source;
     return Uri.parse('http://127.0.0.1:${_server!.port}/s/$_token/$id');
   }
 
@@ -130,12 +179,7 @@ class LocalGateway {
       int cursor = start;
       while (cursor <= end) {
         final int want = min(_chunkSize, end - cursor + 1);
-        final Uint8List bytes = await StorageChannel.readRange(
-          treeUri: source.treeUri,
-          documentId: source.documentId,
-          offset: cursor,
-          length: want,
-        );
+        final Uint8List bytes = await source.readRange(cursor, want);
         if (bytes.isEmpty) break;
         response.add(bytes);
         await response.flush();

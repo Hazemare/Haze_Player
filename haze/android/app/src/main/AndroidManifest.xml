@@ -16,10 +16,18 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <!--
-      刻意不申请 READ_MEDIA_VIDEO / READ_MEDIA_AUDIO / MANAGE_EXTERNAL_STORAGE：
-      目录导入走 SAF 文档树授权，能拿到读权限且不触碰全盘访问，
-      上架时也不必为"所有文件访问权限"单独申辩。
+      媒体库读取权限：给"发现"用。
+      目录导入（已有功能）走 SAF 文档树授权，不需要这些权限；
+      但"发现"要按手机文件夹自动归类全机媒体，只能读 MediaStore，
+      而读 MediaStore 必须在运行时拿到下面这两个权限之一。
+      Android 13(API 33)+ 是分类型权限，之前是统一的 READ_EXTERNAL_STORAGE。
+      仍然不申请 MANAGE_EXTERNAL_STORAGE——那是"所有文件访问"，没必要。
     -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
 
     <application
         android:label="Haze"

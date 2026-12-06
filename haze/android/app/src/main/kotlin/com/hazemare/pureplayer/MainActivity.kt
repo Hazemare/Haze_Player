@@ -67,6 +67,15 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "treeDisplayName" -> runIo(result) { treeDisplayName(call.argument("treeUri")!!) }
+                "queryMediaStore" -> runIo(result) { queryMediaStore(call.argument<String>("kind") ?: "audio") }
+                "readRangeUri" -> runIo(result) {
+                    readRangeUri(
+                        call.argument("uri")!!,
+                        (call.argument<Number>("offset") ?: 0).toLong(),
+                        (call.argument<Number>("length") ?: 262144).toInt()
+                    )
+                }
+                "statUri" -> runIo(result) { statUri(call.argument("uri")!!) }
                 else -> result.notImplemented()
             }
         }
@@ -251,5 +260,93 @@ class MainActivity : FlutterActivity() {
         } catch (_: Throwable) {
             docId
         }
+    }
+
+    /**
+     * 扫 MediaStore，返回本机全部音频或视频。
+     *
+     * 这里刻意只返回**列名 + content URI**，不返回 fd：
+     * 播放走 [readRangeUri] 由本地 HTTP 网关转成带 Range 的 URL，mpv 才能拿到时长并 seek。
+     *
+     * 投影用字符串常量而不是 `MediaStore.MediaColumns.*` 之类：`relative_path`
+     * 是 API 29 才有的，minSdk 24 上直接查询会抛。下面这几个列名从 API 1 就在。
+     */
+    private fun queryMediaStore(kind: String): List<Map<String, Any?>> {
+        val isAudio = kind == "audio"
+        val collection = if (isAudio) {
+            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        } else {
+            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
+        val projection = if (isAudio) {
+            arrayOf("_id", "_display_name", "_data", "_size", "duration", "mime_type", "date_modified", "album", "artist")
+        } else {
+            arrayOf("_id", "_display_name", "_data", "_size", "duration", "mime_type", "date_modified")
+        }
+
+        val rows = ArrayList<Map<String, Any?>>()
+        contentResolver.query(collection, projection, null, null, "date_modified DESC")?.use { c ->
+            val iId = c.getColumnIndex("_id")
+            val iName = c.getColumnIndex("_display_name")
+            val iData = c.getColumnIndex("_data")
+            val iSize = c.getColumnIndex("_size")
+            val iDur = c.getColumnIndex("duration")
+            val iMime = c.getColumnIndex("mime_type")
+            val iMod = c.getColumnIndex("date_modified")
+            val iAlbum = c.getColumnIndex("album")
+            val iArtist = c.getColumnIndex("artist")
+
+            while (c.moveToNext()) {
+                if (iId < 0) break
+                val id = c.getLong(iId)
+                rows.add(
+                    mapOf(
+                        "id" to id.toString(),
+                        "uri" to android.content.ContentUris.withAppendedId(collection, id).toString(),
+                        "name" to if (iName >= 0) c.getString(iName) else null,
+                        "path" to if (iData >= 0) c.getString(iData) else null,
+                        "size" to if (iSize >= 0) c.getLong(iSize) else 0L,
+                        "durationMs" to if (iDur >= 0) c.getLong(iDur) else 0L,
+                        "mime" to if (iMime >= 0) c.getString(iMime) else null,
+                        "dateModified" to if (iMod >= 0) c.getLong(iMod) else 0L,
+                        "album" to if (iAlbum >= 0) c.getString(iAlbum) else null,
+                        "artist" to if (iArtist >= 0) c.getString(iArtist) else null,
+                        "kind" to kind
+                    )
+                )
+            }
+        }
+        return rows
+    }
+
+    /** 按 content URI 读一段字节，供网关的 Range 回源。 */
+    private fun readRangeUri(uriString: String, offset: Long, length: Int): ByteArray {
+        val pfd = contentResolver.openFileDescriptor(Uri.parse(uriString), "r")
+            ?: throw IllegalStateException("无法打开：$uriString")
+        pfd.use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).use { input ->
+                input.channel.position(offset)
+                val buffer = ByteArray(length)
+                var total = 0
+                while (total < length) {
+                    val read = input.read(buffer, total, length - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                return buffer.copyOf(total)
+            }
+        }
+    }
+
+    /**
+     * content URI 对应的文件长度。
+     *
+     * MediaStore 的 `_size` 偶尔是 0（刚写入、或提供方没填）。长度一旦是 0，
+     * 网关就无法给出 Content-Length，mpv 又会退化成"无长度流"——时长和 seek 全没了。
+     * 所以拿不到大小时补一次 stat。
+     */
+    private fun statUri(uriString: String): Long {
+        val pfd = contentResolver.openFileDescriptor(Uri.parse(uriString), "r") ?: return 0L
+        return pfd.use { it.statSize }
     }
 }
