@@ -174,6 +174,7 @@ class HazeCircleButton extends StatelessWidget {
     this.size = 32,
     this.glass = true,
     this.scrim,
+    this.iconColor,
   });
 
   final IconData icon;
@@ -182,6 +183,10 @@ class HazeCircleButton extends StatelessWidget {
   final bool glass;
   final Color? scrim;
 
+  /// 图标颜色。**播放器里必须显式传白色**：默认取 `haze.label`，
+  /// 浅色主题下是近黑色，压在黑色视频上等于没有图标（真机截图确认过）。
+  final Color? iconColor;
+
   @override
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
@@ -189,7 +194,7 @@ class HazeCircleButton extends StatelessWidget {
       width: size,
       height: size,
       child: Center(
-        child: Icon(icon, size: size * 0.48, color: haze.label),
+        child: Icon(icon, size: size * 0.48, color: iconColor ?? haze.label),
       ),
     );
 

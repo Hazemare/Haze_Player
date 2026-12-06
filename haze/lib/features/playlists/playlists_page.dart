@@ -238,16 +238,14 @@ class PlaylistDetailPage extends ConsumerWidget {
                           child: _PlaylistRow(
                             entry: e.media,
                             index: index,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                fullscreenDialog: true,
-                                builder: (_) => PlayerPage(
-                                  entry: e.media,
-                                  queue: <MediaEntry>[
-                                    for (final PlaylistEntry x in entries) x.media,
-                                  ],
-                                ),
-                              ),
+                            // 播放入口统一走 openPlayer，它会把播放页推到 root
+                            // Navigator 上；否则底部迷你条与 Tab 栏会留在屏幕下方。
+                            onTap: () => openPlayer(
+                              context,
+                              e.media,
+                              <MediaEntry>[
+                                for (final PlaylistEntry x in entries) x.media,
+                              ],
                             ),
                           ),
                         );

@@ -362,12 +362,9 @@ class AlbumDetailPage extends ConsumerWidget {
                 final MediaEntry track = tracks[index];
                 return SongRow(
                   entry: track,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      fullscreenDialog: true,
-                      builder: (_) => PlayerPage(entry: track, queue: tracks),
-                    ),
-                  ),
+                  // 必须走 openPlayer（内部用 rootNavigator）。直接在当前 Navigator
+                  // 上推，播放页就只占外壳 body，底部迷你条与 Tab 栏会露出来。
+                  onTap: () => openPlayer(context, track, tracks),
                 );
               },
             ),

@@ -61,6 +61,10 @@ class PlayerEngine {
 
   int? _openFd;
 
+  /// 用户在这次播放里手动拖过进度条。续播校正一旦看到它就必须收手，
+  /// 否则会把用户刚拖到的位置拽回续播点。
+  bool _manualSeeked = false;
+
   Player get player => _player;
 
   Stream<bool> get playingStream => _player.stream.playing;
@@ -81,36 +85,54 @@ class PlayerEngine {
   Future<void> open(PlayableTarget target, {Duration startAt = Duration.zero, bool autoPlay = true}) async {
     _releaseFd();
     _openFd = target.releaseFd;
+    _manualSeeked = false;
     debugPrint('[engine] open uri=${target.uri} fd=${target.releaseFd} startAt=$startAt');
-    await _player.open(Media(target.uri), play: autoPlay);
+    // 续播位置交给 mpv 自己的 `start` 属性：media_kit 在 playlist-pos 变化时写入它，
+    // mpv 会在解复用器准备好之后应用，比"打开后立刻 seek"可靠得多。
+    await _player.open(
+      Media(target.uri, start: startAt > Duration.zero ? startAt : null),
+      play: autoPlay,
+    );
     debugPrint(
       '[engine] open 返回 · duration=${_player.state.duration} playing=${_player.state.playing}',
     );
     if (startAt > Duration.zero) {
-      // 有些容器在首帧之前 seek 会被忽略，等到有 duration 再定位更稳。
-      await _seekWhenReady(startAt);
+      unawaited(_ensureSeeked(startAt));
     }
   }
 
-  Future<void> _seekWhenReady(Duration target) async {
-    final Completer<void> done = Completer<void>();
-    late final StreamSubscription<Duration> sub;
-    sub = durationStream.listen((Duration d) async {
-      if (d > Duration.zero && !done.isCompleted) {
-        done.complete();
-        await sub.cancel();
-        await _player.seek(target);
+  /// 校验续播是否真的落到了目标位置；没落到就补一次 seek。
+  ///
+  /// **必须等 duration 出现再判断。** mpv 刚读到 `start` 时会把 `time-pos`
+  /// 直接回显成目标值，这时候"位置 == 目标"是假的；等解复用器就绪、时长报上来
+  /// 之后才知道它到底落到了哪。上一版在第 200 毫秒就判定"命中"并返回了。
+  ///
+  /// **也不能阻塞 `open()`**：状态更新会被拖后，进度条先闪一下 0:00。
+  Future<void> _ensureSeeked(Duration target) async {
+    const Duration tolerance = Duration(seconds: 10);
+    final Stopwatch wait = Stopwatch()..start();
+    while (wait.elapsed < const Duration(seconds: 12)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (_manualSeeked) {
+        debugPrint('[engine] 用户已手动定位，放弃续播校正');
+        return;
       }
-    });
-    // 3 秒内拿不到 duration 就放弃续播位置，不要卡住整个打开流程。
-    unawaited(Future<void>.delayed(const Duration(seconds: 3), () async {
-      if (!done.isCompleted) {
-        done.complete();
-        await sub.cancel();
-        await _player.seek(target);
+      if (_player.state.duration <= Duration.zero) continue; // 解复用器还没就绪
+      final Duration position = _player.state.position;
+      if ((position - target).abs() < tolerance) {
+        debugPrint('[engine] 续播命中 position=$position / target=$target');
+        return;
       }
-    }));
-    await done.future;
+      debugPrint('[engine] 续播偏差 position=$position / target=$target，补 seek');
+      await _player.seek(target);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      debugPrint(
+        '[engine] 补 seek 之后 position=${_player.state.position} '
+        'duration=${_player.state.duration}',
+      );
+      return;
+    }
+    debugPrint('[engine] 12 秒内没等到时长，放弃续播定位（target=$target）');
   }
 
   Future<void> play() => _player.play();
@@ -124,7 +146,10 @@ class PlayerEngine {
     }
   }
 
-  Future<void> seek(Duration to) => _player.seek(to);
+  Future<void> seek(Duration to) {
+    _manualSeeked = true;
+    return _player.seek(to);
+  }
   Future<void> setRate(double rate) => _player.setRate(rate);
   Future<void> setVolume(double volume) => _player.setVolume(volume);
 

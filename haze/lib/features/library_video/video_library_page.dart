@@ -89,12 +89,8 @@ class VideoLibraryPage extends ConsumerWidget {
                       final MediaEntry entry = items[index];
                       return _VideoCard(
                         entry: entry,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            fullscreenDialog: true,
-                            builder: (_) => PlayerPage(entry: entry, queue: items),
-                          ),
-                        ),
+                        // 统一走 openPlayer（rootNavigator），否则视频只占外壳 body。
+                        onTap: () => openPlayer(context, entry, items),
                       );
                     },
                     childCount: items.length,

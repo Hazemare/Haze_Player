@@ -104,23 +104,25 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(HazeSpacing.md, HazeSpacing.sm, HazeSpacing.lg, 0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    // 汉堡按钮被提到 Stack 顶层（见 build 末尾），
-                    // 这里只留等宽占位，保证标题位置不跳。
-                    const SizedBox(width: 40),
-                    const SizedBox(width: HazeSpacing.sm),
-                    Expanded(
-                      child: Padding(
-                        // 光学校正：图标是几何中心，文字是视觉基线，
-                        // 两者直接居中对齐时标题看起来会比图标略低。
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Text('Haze', style: type.title2),
+                padding: const EdgeInsets.fromLTRB(HazeSpacing.lg, HazeSpacing.sm, HazeSpacing.lg, 0),
+                // 固定 40 高，和下面那个浮层汉堡按钮的 40×40 共用同一条水平中轴，
+                // 否则标题会跟着字号高度飘，图标看着就"偏了半个字"。
+                child: SizedBox(
+                  height: 40,
+                  child: Row(
+                    children: <Widget>[
+                      // 汉堡按钮被提到 Stack 顶层（见 build 末尾），
+                      // 这里只留等宽占位，保证标题位置不跳。
+                      const SizedBox(width: 40),
+                      const SizedBox(width: HazeSpacing.sm),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('Haze', style: type.title2),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -251,22 +253,25 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
       ),
         ),
         // 汉堡按钮画在 Stack 最上层：抽屉弹出时它仍在面板之上，不会被盖住。
-        // 左边距与抽屉内容的 24 对齐，避免箭头压在抽屉标题上。
+        //
+        // 位置要让**图标的左边缘**落在 16 的内容边距上，而不是让 40 的点击区
+        // 落在那里——否则图标会整体右移 8，跟下面的小标题错开一截，看着别扭。
+        // 40×40 的点击区配 24 的图标，最小的边距是 8。
         Positioned(
-          left: HazeSpacing.lg,
+          left: HazeSpacing.lg - (40 - 24) / 2,
           top: MediaQuery.viewPaddingOf(context).top + HazeSpacing.sm,
           child: PressableScale(
             onTap: _toggleDrawer,
             scale: 0.9,
             child: SizedBox(
-              width: 44,
-              height: 44,
+              width: 40,
+              height: 40,
               child: Center(
                 child: AnimatedIcon(
                   icon: AnimatedIcons.menu_arrow,
                   progress: _menuController,
                   color: haze.label,
-                  size: 22,
+                  size: 24,
                 ),
               ),
             ),
@@ -412,7 +417,12 @@ class _ContinueCard extends StatelessWidget {
             Text(
               // 用 remaining + formatDuration，不要用 formatRemaining——
               // 后者自带负号（播放器里表示"-12:34"倒计时），配上"剩余"会变成"剩余 -0:00"。
-              '剩余 ${formatDuration(entry.remaining)}',
+              //
+              // 总时长未知时（没读到标签的裸 MP3）不能显示"剩余 0:00"，
+              // 那看起来像"已经播完了"，可它明明还在列表里等人点开。
+              entry.duration > Duration.zero
+                  ? '剩余 ${formatDuration(entry.remaining)}'
+                  : '已播放 ${formatDuration(entry.position)}',
               style: type.caption,
             ),
           ],

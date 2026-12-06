@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -62,10 +63,36 @@ class HazeApp extends ConsumerWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       builder: (BuildContext context, Widget? child) {
-        return GlassScope(
-          enabled: settings.glassEnabled,
-          reduceMotion: settings.reduceMotion,
-          child: child ?? const SizedBox.shrink(),
+        // 状态栏图标明暗跟着主题走。
+        //
+        // 之前是在 main() 里一次性写死白色图标，于是浅色页面（首页、搜索）
+        // 的状态栏变成白字压白底，等于看不见。用 AnnotatedRegion 让每个路由
+        // 自己决定：播放页整屏黑底会在自己的子树里再覆盖成白色图标。
+        final Brightness platform = MediaQuery.platformBrightnessOf(context);
+        final Brightness effective = switch (settings.materialThemeMode) {
+          ThemeMode.dark => Brightness.dark,
+          ThemeMode.light => Brightness.light,
+          ThemeMode.system => platform,
+        };
+        final bool dark = effective == Brightness.dark;
+        final SystemUiOverlayStyle overlay = (dark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark)
+            .copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarDividerColor: Colors.transparent,
+          statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+          systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+        );
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlay,
+          child: GlassScope(
+            enabled: settings.glassEnabled,
+            reduceMotion: settings.reduceMotion,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
       },
     );

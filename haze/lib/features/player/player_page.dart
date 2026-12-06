@@ -59,6 +59,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_applySystemBars());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(playbackControllerProvider.notifier).playEntry(
             widget.entry,
@@ -69,6 +70,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
         unawaited(WakelockPlus.enable());
       }
     });
+  }
+
+  /// 进入播放页时的系统栏策略。
+  ///
+  /// 视频要真全屏：隐藏状态栏与导航栏，边缘滑动临时唤出（immersiveSticky）。
+  /// 音频页保留状态栏——音乐播放器把时钟藏掉没有意义。
+  Future<void> _applySystemBars() async {
+    final bool isVideo = widget.entry.kind != MediaKind.audio;
+    await SystemChrome.setEnabledSystemUIMode(
+      isVideo ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
   }
 
   @override
@@ -209,7 +221,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
   }
 }
 
-/// 音频播放时的舞台：没有画面，用封面位与标题填满，避免一大片黑色。
+/// 音频播放时的舞台：没有画面，用封面与标题铺满整屏，避免一大片死黑。
+///
+/// 这里的文字颜色**必须显式写白**。主题是浅色的，`HazeType` 里的颜色都是
+/// 近黑色，直接拿来画在黑底上等于没写字（截图里标题就是这样消失的）。
 class _AudioStage extends StatelessWidget {
   const _AudioStage({required this.title, required this.subtitle});
 
@@ -218,60 +233,78 @@ class _AudioStage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final haze = HazeColors.of(context);
-    final type = HazeType.of(context);
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[Color(0xFF17171C), Color(0xFF08080A)],
+    final HazeColors haze = HazeColors.of(context);
+    final HazeType type = HazeType.of(context);
+    final double side = MediaQuery.sizeOf(context).width;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: const Alignment(0, -0.35),
+          radius: 1.1,
+          colors: <Color>[
+            Color.alphaBlend(haze.accent.withValues(alpha: 0.22), const Color(0xFF17171C)),
+            const Color(0xFF0A0A0C),
+          ],
         ),
       ),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: 200,
-              height: 200,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(HazeRadius.lg),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: <Color>[
-                    haze.accent.withValues(alpha: 0.55),
-                    haze.accent.withValues(alpha: 0.12),
-                  ],
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xxl),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: side * 0.66, maxHeight: side * 0.66),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(HazeRadius.xl),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          haze.accent.withValues(alpha: 0.75),
+                          haze.accent.withValues(alpha: 0.18),
+                        ],
+                      ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          blurRadius: 32,
+                          offset: const Offset(0, 14),
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      Icons.music_note_rounded,
+                      size: 72,
+                      color: Colors.white.withValues(alpha: 0.34),
+                    ),
+                  ),
                 ),
               ),
-              child: Icon(
-                Icons.music_note_rounded,
-                size: 64,
-                color: Colors.white.withValues(alpha: 0.32),
+              const SizedBox(height: HazeSpacing.xxl),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: type.title3.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
               ),
-            ),
-            const SizedBox(height: HazeSpacing.xl),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xxl),
-              child: Column(
-                children: <Widget>[
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.title3,
-                  ),
-                  if (subtitle.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: HazeSpacing.xs),
-                    Text(subtitle, style: type.subheadline),
-                  ],
-                ],
-              ),
-            ),
-          ],
+              if (subtitle.isNotEmpty) ...<Widget>[
+                const SizedBox(height: HazeSpacing.xs),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.subheadline.copyWith(color: Colors.white60),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -421,9 +454,12 @@ class _ScrubIndicator extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text('${formatDuration(target)} / ${formatDuration(total)}', style: type.title3),
+          Text(
+            '${formatDuration(target)} / ${formatDuration(total)}',
+            style: type.title3.copyWith(color: Colors.white),
+          ),
           const SizedBox(height: 6),
-          Text('松手跳转', style: type.caption),
+          Text('松手跳转', style: type.caption.copyWith(color: Colors.white60)),
         ],
       ),
     );
@@ -481,9 +517,12 @@ class _Controls extends ConsumerWidget {
                 children: <Widget>[
                   HazeCircleButton(
                     icon: Icons.arrow_back_ios_new_rounded,
-                    size: 36,
-                    // 毛玻璃叠在纯黑画面上等于没有，必须压实色底。
-                    scrim: Colors.black.withValues(alpha: 0.45),
+                    size: 40,
+                    // 播放器背后永远是深色画面，所以底色用淡白玻璃、图标用纯白。
+                    // 之前这里写的是黑色 scrim + 主题图标色（浅色主题下是近黑），
+                    // 黑图标压黑底，按钮直接消失。
+                    scrim: Colors.white.withValues(alpha: 0.16),
+                    iconColor: Colors.white,
                     onTap: onBack,
                   ),
                   const SizedBox(width: HazeSpacing.sm),
@@ -496,17 +535,23 @@ class _Controls extends ConsumerWidget {
                           entry.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: type.headline,
+                          style: type.headline.copyWith(color: Colors.white),
                         ),
                         if (entry.album.isNotEmpty && entry.kind.name == 'audio')
-                          Text(entry.artistName, style: type.caption),
+                          Text(
+                            entry.artistName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.caption.copyWith(color: Colors.white60),
+                          ),
                       ],
                     ),
                   ),
                   HazeCircleButton(
                     icon: Icons.screen_rotation_rounded,
-                    size: 36,
-                    scrim: Colors.black.withValues(alpha: 0.45),
+                    size: 40,
+                    scrim: Colors.white.withValues(alpha: 0.16),
+                    iconColor: Colors.white,
                     onTap: onRotate,
                   ),
                 ],

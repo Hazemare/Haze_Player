@@ -102,6 +102,9 @@ class PlaybackController extends Notifier<PlaybackState> {
   final List<StreamSubscription<dynamic>> _subs = <StreamSubscription<dynamic>>[];
   double _rateBeforeBoost = 1.0;
 
+  /// 正在打开新条目。这段时间忽略引擎推来的位置事件，避免上一段的位置串进来。
+  bool _opening = false;
+
   PlayerEngine get engine => _engine;
 
   @override
@@ -118,6 +121,9 @@ class PlaybackController extends Notifier<PlaybackState> {
       state = state.copyWith(buffering: v);
     }));
     _subs.add(_engine.positionStream.listen((Duration v) {
+      // 换媒体的过程中，引擎流里还带着上一段的位置。放进来就会把进度条
+      // 直接甩到上一首的末尾（实测显示过 1:32:47，而实际续播点是 23:09）。
+      if (_opening) return;
       state = state.copyWith(position: v);
     }));
     _subs.add(_engine.durationStream.listen((Duration v) {
@@ -172,6 +178,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     final AppSettings settings = ref.read(settingsProvider);
     final ProgressRepository progressRepo = ref.read(progressRepositoryProvider);
 
+    _opening = true;
     try {
       final PlayableTarget target = await _resolveTarget(entry);
 
@@ -184,18 +191,32 @@ class PlaybackController extends Notifier<PlaybackState> {
       }
 
       await _engine.open(target, startAt: startAt, autoPlay: true);
+      _opening = false;
       await _engine.setRate(settings.defaultRate);
+
+      // **时长只能往上取，不能覆盖。** open() 期间 mpv 已经把真实时长报上来了，
+      // 这里若直接写 entry.duration（未读到标签的文件是 0），会把刚拿到的时长
+      // 碾回 0:00，进度条随之消失、拖不动——上一版就是这么坏的。
+      final Duration bestDuration = state.duration > entry.duration
+          ? state.duration
+          : entry.duration;
+      // 位置以续播点为准；引擎随后的真实位置事件会把它校正过来。
       state = state.copyWith(
         current: entry,
         position: startAt,
-        duration: entry.duration,
+        duration: bestDuration,
         rate: settings.defaultRate,
         playing: true,
         clearError: true,
       );
+      debugPrint(
+        '[play] 打开完成 id=${entry.id} startAt=$startAt '
+        'duration=${state.duration} position=${state.position}',
+      );
       await progressRepo.recordHistory(entry.id);
       _startProgressTimer();
     } catch (e) {
+      _opening = false;
       state = state.copyWith(error: '无法打开：$e', playing: false);
     }
   }
@@ -320,23 +341,23 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// **不能因为"时长未知"就不保存。** 早期版本这里有一句
   /// `if (total <= 0) return;`，而 `fd://` 给 mpv 的是无长度流、常常拿不到时长，
   /// 结果只有第一次（恰好有 duration 时）存成功，之后再退出全部丢失。
-  /// 现在时长未知时按"已知的最大值"兜底写入，至少位置不会丢。
+  ///
+  /// **也不能拿 position 冒充总时长。** 曾经这里把 `max(duration, position)` 当总长，
+  /// 于是"时长未知"时总长恰好等于位置、算出的比例是 100%，每一行刚存下就被标成
+  /// 「已看完」——之后再也不续播。总长未知就诚实地存 0，完成状态只由真实时长
+  /// 或播放器自己报的"播完"决定。
   Future<void> flushProgress({bool forceCompleted = false}) async {
     final MediaEntry? entry = state.current;
     if (entry == null) return;
 
-    final Duration total = <Duration>[
-      state.duration,
-      entry.duration,
-      state.position,
-    ].reduce((Duration a, Duration b) => a > b ? a : b);
-
     // 位置和时长都还是 0，说明一次都没播起来，没有可存的进度。
-    if (state.position <= Duration.zero && total <= Duration.zero) return;
+    if (state.position <= Duration.zero && state.duration <= Duration.zero) return;
 
     final AppSettings settings = ref.read(settingsProvider);
+    final Duration total = state.duration > Duration.zero ? state.duration : entry.duration;
+    final bool knownTotal = total > Duration.zero;
     final bool completed = forceCompleted ||
-        (total > Duration.zero &&
+        (knownTotal &&
             ProgressRepository.isCompleted(
               position: state.position,
               duration: total,
@@ -346,7 +367,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     await ref.read(progressRepositoryProvider).save(
           mediaId: entry.id,
           position: state.position,
-          duration: total,
+          duration: knownTotal ? total : Duration.zero,
           completed: completed,
         );
   }

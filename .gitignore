@@ -14,3 +14,5 @@ Thumbs.db
 # 字体源文件（17MB），需要改字符集时按 hint 重新下载
 haze/tool/fonts-src/
 
+# 真机验证时的截图，不进版本库
+haze/.verify/
