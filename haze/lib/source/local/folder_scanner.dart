@@ -7,6 +7,7 @@ import '../../data/db/database.dart';
 import '../../data/repo/media_repo.dart';
 import '../../domain/enums.dart';
 import '../../platform/storage_channel.dart';
+import 'audio_tag_reader.dart';
 
 /// 扫描过程中汇报给 UI 的进度。
 class ScanProgress {
@@ -85,17 +86,34 @@ class FolderScanner {
         mediaFound++;
         final String id = MediaRepository.stableIdFor(libraryId, relative);
         aliveIds.add(id);
+
+        // 音频才去读标签：视频容器里没有可用的专辑/艺术家信息，
+        // 而每个文件都要 open fd + 解析头部，不该给视频付这个代价。
+        AudioTags? tags;
+        if (kind == MediaKind.audio) {
+          tags = await AudioTagReader.read(
+            treeUri: treeUri,
+            documentId: entry.documentId,
+          );
+        }
+
         pending.add(
           MediaItemsCompanion.insert(
             id: id,
             libraryId: libraryId,
             path: relative,
             docId: Value<String?>(entry.documentId),
-            title: MediaTypes.titleOf(entry.name),
+            title: tags?.title ?? MediaTypes.titleOf(entry.name),
             kind: kind,
             ext: entry.ext,
             size: entry.size,
             mtimeMs: entry.mtimeMs,
+            durationMs: Value<int>(tags?.durationMs ?? 0),
+            album: Value<String?>(tags?.album),
+            artist: Value<String?>(tags?.artist),
+            genre: Value<String?>(tags?.genre),
+            year: Value<int?>(tags?.year),
+            trackNo: Value<int?>(tags?.trackNo),
             fingerprint: '${entry.size}-${entry.mtimeMs}',
             addedAt: DateTime.now(),
           ),

@@ -54,6 +54,7 @@ dependencies:
   collection: ^1.19.1
   crypto: ^3.0.8
   flutter_slidable: ^5.2.0
+  audio_metadata_reader: ^1.8.1
 
 dev_dependencies:
   flutter_test:

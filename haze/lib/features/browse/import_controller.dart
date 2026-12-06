@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -125,6 +127,62 @@ class ImportController extends Notifier<ImportState> {
       return library;
     } catch (e) {
       state = state.copyWith(running: false, error: '扫描失败：$e');
+      return null;
+    }
+  }
+
+  /// 重扫一个已存在的库。
+  ///
+  /// 不需要重新选目录：建库时已经 `takePersistableUriPermission`，
+  /// 树根 documentId 也存在来源的 options 里。这条路径同时也是补读标签的入口。
+  Future<int?> rescan(LibraryView library) async {
+    if (state.running) return null;
+    _cancelRequested = false;
+    state = ImportState(running: true, libraryName: library.name);
+
+    try {
+      final String raw = await sourceOptionsOf(ref.read(databaseProvider), library.sourceId);
+      String rootId = '';
+      try {
+        final Object? decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final Object? id = decoded['rootDocumentId'];
+          if (id is String) rootId = id;
+        }
+      } catch (_) {
+        // 老数据没有这个字段
+      }
+      if (rootId.isEmpty) {
+        state = state.copyWith(running: false, error: '这个库缺少目录句柄，请重新添加文件夹');
+        return null;
+      }
+
+      final FolderScanner scanner = FolderScanner(ref.read(mediaRepositoryProvider));
+      final int written = await scanner.scan(
+        libraryId: library.id,
+        treeUri: library.rootPath,
+        rootDocumentId: rootId,
+        isCancelled: () => _cancelRequested,
+        onProgress: (ScanProgress p) {
+          if (!ref.mounted) return;
+          state = state.copyWith(
+            scannedDirectories: p.directoriesSeen,
+            filesSeen: p.filesSeen,
+            mediaFound: p.mediaFound,
+          );
+        },
+      );
+
+      await updateLibraryStats(
+        ref.read(databaseProvider),
+        libraryId: library.id,
+        itemCount: written,
+      );
+
+      state = state.copyWith(running: false, finished: true, written: written);
+      return written;
+    } catch (e) {
+      state = state.copyWith(running: false, error: '重扫失败：$e');
       return null;
     }
   }

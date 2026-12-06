@@ -11,6 +11,7 @@ import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../browse/browse_page.dart';
 import '../browse/import_controller.dart';
+import '../library_music/music_library_page.dart';
 import '../player/player_page.dart';
 import '../playlists/playlists_page.dart';
 import '../settings/settings_page.dart';
@@ -215,16 +216,28 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
               ),
             ),
 
-            // 浏览文件夹
+            // 资料库入口：专辑/歌曲与播放列表的完整视图
             _Section(
-              title: '浏览',
+              title: '资料库',
               padding: const EdgeInsets.fromLTRB(HazeSpacing.lg, 0, HazeSpacing.lg, 0),
-              child: HazeSecondaryButton(
-                label: '浏览文件夹',
-                icon: Icons.folder_open_rounded,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const BrowsePage()),
-                ),
+              child: Column(
+                children: <Widget>[
+                  HazeSecondaryButton(
+                    label: '音乐库',
+                    icon: Icons.library_music_rounded,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const MusicLibraryPage()),
+                    ),
+                  ),
+                  const SizedBox(height: HazeSpacing.md),
+                  HazeSecondaryButton(
+                    label: '浏览文件夹',
+                    icon: Icons.folder_open_rounded,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const BrowsePage()),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
