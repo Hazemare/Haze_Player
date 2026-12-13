@@ -31,6 +31,7 @@ class AppSettings {
     this.doubleTapSeekSeconds = 10,
     this.preferredAudioLanguage = 'zh',
     this.subtitleFontScale = 1.0,
+    this.equalizerPreset = 'off',
   });
 
   final HazeThemeMode themeMode;
@@ -65,6 +66,13 @@ class AppSettings {
   final String preferredAudioLanguage;
   final double subtitleFontScale;
 
+  /// 均衡器预设 id（对应 `player/equalizer.dart` 里 EqualizerPreset.id）。
+  ///
+  /// 存 id 而不是序号：以后往列表中间插一个预设，序号就集体错位了。
+  /// 默认 'off'（关），未知 id 会被 `equalizerPresetById` 回落到「关」，
+  /// 所以这里不必为取值多设一层校验。
+  final String equalizerPreset;
+
   ThemeMode get materialThemeMode => switch (themeMode) {
         HazeThemeMode.system => ThemeMode.system,
         HazeThemeMode.light => ThemeMode.light,
@@ -87,6 +95,7 @@ class AppSettings {
     int? doubleTapSeekSeconds,
     String? preferredAudioLanguage,
     double? subtitleFontScale,
+    String? equalizerPreset,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -104,6 +113,7 @@ class AppSettings {
       doubleTapSeekSeconds: doubleTapSeekSeconds ?? this.doubleTapSeekSeconds,
       preferredAudioLanguage: preferredAudioLanguage ?? this.preferredAudioLanguage,
       subtitleFontScale: subtitleFontScale ?? this.subtitleFontScale,
+      equalizerPreset: equalizerPreset ?? this.equalizerPreset,
     );
   }
 }
@@ -121,6 +131,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kGestureVolume = 'settings.gestureVolume';
   static const _kGestureSeek = 'settings.gestureSeek';
   static const _kDoubleTapSeek = 'settings.doubleTapSeekSeconds';
+  static const _kEqualizer = 'settings.equalizerPreset';
 
   SharedPreferences get _prefs => ref.read(sharedPreferencesProvider);
 
@@ -146,6 +157,7 @@ class SettingsController extends Notifier<AppSettings> {
       gestureVolume: prefs.getBool(_kGestureVolume) ?? true,
       gestureSeek: prefs.getBool(_kGestureSeek) ?? true,
       doubleTapSeekSeconds: prefs.getInt(_kDoubleTapSeek) ?? 10,
+      equalizerPreset: prefs.getString(_kEqualizer) ?? 'off',
     );
   }
 
@@ -207,6 +219,11 @@ class SettingsController extends Notifier<AppSettings> {
   void setDoubleTapSeekSeconds(int value) {
     state = state.copyWith(doubleTapSeekSeconds: value);
     _prefs.setInt(_kDoubleTapSeek, value);
+  }
+
+  void setEqualizerPreset(String value) {
+    state = state.copyWith(equalizerPreset: value);
+    _prefs.setString(_kEqualizer, value);
   }
 }
 

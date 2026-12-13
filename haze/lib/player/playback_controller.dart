@@ -16,6 +16,7 @@ import '../data/repo/progress_repo.dart';
 import '../domain/enums.dart';
 import '../gateway/local_gateway.dart';
 import '../platform/media_store_channel.dart';
+import 'equalizer.dart';
 import 'haze_audio_handler.dart';
 import 'player_engine.dart';
 
@@ -275,6 +276,10 @@ class PlaybackController extends Notifier<PlaybackState>
 
       await _engine.open(target, startAt: startAt, autoPlay: true);
       _opening = false;
+      // 均衡器挂在 mpv 的 `af` 上，属于"跟着当前文件走"的状态：loadfile 之后
+      // 旧滤镜链就没了，所以每打开一条都要按设置里记住的预设重挂一次。
+      // 失败不会抛（内核不支持时只留一条日志），不能让它影响播放。
+      await reapplyStoredEqualizer(_engine.player, settings.equalizerPreset);
       // 这里**不重设倍速**（原来是 `await _engine.setRate(settings.defaultRate)`）：
       // mpv 在 loadfile 之间保留 speed，什么都不做就能让倍速跨歌曲保持；
       // 每次打开都写一次反而会把用户当次调好的倍速冲掉。

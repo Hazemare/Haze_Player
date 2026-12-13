@@ -5,9 +5,13 @@ import 'package:material_ui/material_ui.dart';
 
 /// 图标全集的可视化回归。
 ///
-/// 这不是为了断言像素，而是为了**看见**：一套 27 个自绘 SVG，任何一条路径写错
+/// 这不是为了断言像素，而是为了**看见**：一整套 SVG 图标，任何一条路径写错
 /// （缺 M、弧线半径不够、粗细失衡）在真机上都要翻来覆去找页面才看得出来。
 /// 这里一次铺开，跑 `flutter test --update-goldens` 就得到一张对照图。
+///
+/// 从用户自备图归一来的那几个（seekBack10 / seekForward10 / speed / equalizer /
+/// playlist / more）尤其要看这一张：它们的路径没动过，正确性全压在 viewBox 与
+/// `<g transform>` 上，缩放或平移写错只会表现为"偏了一点"。
 void main() {
   const Map<String, HazeIconData> all = <String, HazeIconData>{
     'home': HazeIcons.home,
@@ -37,6 +41,11 @@ void main() {
     'playlistAdd': HazeIcons.playlistAdd,
     'musicLibrary': HazeIcons.musicLibrary,
     'videoLibrary': HazeIcons.videoLibrary,
+    'seekBack10': HazeIcons.seekBack10,
+    'seekForward10': HazeIcons.seekForward10,
+    'speed': HazeIcons.speed,
+    'equalizer': HazeIcons.equalizer,
+    'more': HazeIcons.more,
   };
 
   testWidgets('图标全集渲染', (WidgetTester tester) async {
@@ -98,16 +107,16 @@ void main() {
                   ],
                 ),
                 const SizedBox(height: 18),
-                // 10 秒快退/快进：环形箭头 + 文本数字
+                // 10 秒快退/快进：传输键那一排用的尺寸（28）与实际观感
                 Row(
                   children: <Widget>[
-                    HazeSeek10Icon(seconds: 10, forward: false, size: 48, color: Colors.black87),
+                    HazeIcon(HazeIcons.seekBack10, size: 48, color: Colors.black87),
                     const SizedBox(width: 16),
-                    HazeSeek10Icon(seconds: 10, forward: true, size: 48, color: Colors.black87),
+                    HazeIcon(HazeIcons.seekForward10, size: 48, color: Colors.black87),
                     const SizedBox(width: 24),
-                    HazeSeek10Icon(seconds: 10, forward: false, size: 28, color: Colors.black87),
+                    HazeIcon(HazeIcons.seekBack10, size: 28, color: Colors.black87),
                     const SizedBox(width: 12),
-                    HazeSeek10Icon(seconds: 10, forward: true, size: 28, color: Colors.black87),
+                    HazeIcon(HazeIcons.seekForward10, size: 28, color: Colors.black87),
                   ],
                 ),
                 const SizedBox(height: 18),

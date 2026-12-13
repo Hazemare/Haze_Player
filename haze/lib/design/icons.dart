@@ -26,9 +26,15 @@ class HazeIconData {
 
 /// 全量图标表。
 ///
-/// 统一规格：24×24 视框、1.7 描边、圆端点圆连接、几何留白 3～21。
-/// 填充型的几个（play / pause / 前后切歌）只把描边改成填充，端点仍是圆的，
+/// 统一规格：24×24 视框、几何留白 3～21。
+/// 手绘的那批是 1.7 描边、圆端点圆连接；填充型的几个（play / pause / 前后切歌，
+/// 以及下面从用户自备图里归一过来的一组）只把描边改成填充，端点仍是圆的，
 /// 这样细线与实块混排时重量感是连续的。
+///
+/// seekBack10 / seekForward10 / speed / equalizer 与重写的 playlist / more
+/// 来自用户下载的一组图标：源图多为 1024 或 1073 视框、内容自带留白且各不一样。
+/// 归一方式是「按内容框等比缩放进 3..21」，即在 `<g transform>` 里平移+缩放，
+/// **不改动任何路径数据**——图形一个点都没变形，只是换了坐标系。
 abstract final class HazeIcons {
   static const HazeIconData home = HazeIconData('home');
   static const HazeIconData homeFilled = HazeIconData('homeFilled');
@@ -63,6 +69,10 @@ abstract final class HazeIcons {
   static const HazeIconData videoLibrary = HazeIconData('videoLibrary');
   static const HazeIconData compass = HazeIconData('compass');
   static const HazeIconData compassFilled = HazeIconData('compassFilled');
+  static const HazeIconData seekBack10 = HazeIconData('seekBack10');
+  static const HazeIconData seekForward10 = HazeIconData('seekForward10');
+  static const HazeIconData speed = HazeIconData('speed');
+  static const HazeIconData equalizer = HazeIconData('equalizer');
 }
 
 /// 按语义渲染一个 SVG 图标。
@@ -196,59 +206,4 @@ class _MenuMorphPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MenuMorphPainter old) =>
       old.t != t || old.color != color;
-}
-
-/// "快退/快进 10 秒"按钮的图标：环形箭头 + 中间的数字。
-///
-/// 数字没有画进 SVG。原因很实际：SVG 里排数字要么引字体、要么把 0 和 1 描成路径，
-/// 前者在 flutter_svg 里支持不稳，后者一改秒数就得重画。这里让环形箭头是矢量的、
-/// 数字用真正的文本排，改秒数只要改一个参数。
-class HazeSeek10Icon extends StatelessWidget {
-  const HazeSeek10Icon({
-    super.key,
-    required this.seconds,
-    required this.forward,
-    this.size = 28,
-    this.color,
-  });
-
-  final int seconds;
-  final bool forward;
-  final double size;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color tint = color ?? HazeColors.of(context).label;
-    return Center(
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: Stack(
-          alignment: Alignment.center,
-          children: <Widget>[
-            Transform.flip(
-              flipX: !forward,
-              child: HazeIcon(HazeIcons.rotateArrow, size: size, color: tint),
-            ),
-            Padding(
-              // 环内视觉重心比几何中心略低一点，数字要往上提一点才对得齐。
-              padding: EdgeInsets.only(top: size * 0.02),
-              child: Text(
-                '$seconds',
-                style: TextStyle(
-                  // 0.30：环内净空是 13.9/24，两位数字到这个比例刚好不顶边。
-                  fontSize: size * 0.30,
-                  height: 1,
-                  letterSpacing: -0.3,
-                  fontWeight: FontWeight.w500,
-                  color: tint,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

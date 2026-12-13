@@ -19,6 +19,7 @@ import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
 import '../../design/sheets.dart';
 import '../../domain/enums.dart';
+import '../../player/equalizer.dart';
 import '../../player/playback_controller.dart';
 import '../../player/player_engine.dart';
 
@@ -43,6 +44,12 @@ Future<void> openPlayer(
 ///
 /// 控制层自己画（不用 media_kit 自带的 controls），因为这套 UI 需要苹果味、
 /// 需要毛玻璃、需要手势与倍速长按联动，用现成控件反而要被它的结构绑住。
+///
+/// **控制层常驻显示，不做自动隐藏，也不做点按切换。** 早先的版本 4 秒后淡出、
+/// 点一下再淡入，但播放页要用的东西（进度条、±10 秒、倍速、均衡器）全在这一层，
+/// 淡出之后得先把它叫回来才能用，反而多一步；而且上下两个淡出时机一错，
+/// 想暂停时会先点到视频上。所以控制层一直在，点按手势只负责双击跳转、
+/// 长按 2×、竖滑亮度/音量、横滑拖进度——别再把"点一下隐藏控制层"加回来。
 class PlayerPage extends ConsumerStatefulWidget {
   const PlayerPage({super.key, required this.entry, this.queue});
 
@@ -54,9 +61,6 @@ class PlayerPage extends ConsumerStatefulWidget {
 }
 
 class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObserver {
-  bool _controlsVisible = true;
-  Timer? _hideTimer;
-
   @override
   void initState() {
     super.initState();
@@ -67,7 +71,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
             widget.entry,
             queue: widget.queue,
           );
-      _scheduleHide();
       if (ref.read(settingsProvider).screenAwakeWhilePlaying) {
         unawaited(WakelockPlus.enable());
       }
@@ -88,7 +91,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _hideTimer?.cancel();
     unawaited(WakelockPlus.disable());
     unawaited(_restoreSystemBars());
     super.dispose();
@@ -107,19 +109,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
   Future<void> _restoreSystemBars() async {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-  }
-
-  void _scheduleHide() {
-    _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      setState(() => _controlsVisible = false);
-    });
-  }
-
-  void _toggleControls() {
-    setState(() => _controlsVisible = !_controlsVisible);
-    if (_controlsVisible) _scheduleHide();
   }
 
   @override
@@ -165,7 +154,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
             // 手势层在最底下那层画面之上、控制层之下。
             Positioned.fill(
               child: _GestureLayer(
-                onTap: _toggleControls,
                 onSeekBy: (Duration d) => ref.read(playbackControllerProvider.notifier).seekBy(d),
                 onScrubbing: (Duration target) {
                   ref.read(playbackControllerProvider.notifier).seek(target);
@@ -180,23 +168,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
             if (state.buffering && state.playing)
               const Center(child: CupertinoActivityIndicator(radius: 14, color: Colors.white)),
 
-            AnimatedOpacity(
-              opacity: _controlsVisible ? 1 : 0,
-              duration: HazeDuration.base,
-              child: IgnorePointer(
-                ignoring: !_controlsVisible,
-                child: _Controls(
-                  state: state,
-                  entry: entry,
-                  isLandscape: isLandscape,
-                  onBack: () => Navigator.of(context).maybePop(),
-                  onTogglePlay: () => ref.read(playbackControllerProvider.notifier).togglePlay(),
-                  onNext: () => ref.read(playbackControllerProvider.notifier).next(),
-                  onPrevious: () => ref.read(playbackControllerProvider.notifier).previous(),
-                  onSeek: (Duration d) => ref.read(playbackControllerProvider.notifier).seek(d),
-                  onInteraction: _scheduleHide,
-                ),
-              ),
+            _Controls(
+              state: state,
+              entry: entry,
+              isLandscape: isLandscape,
+              onBack: () => Navigator.of(context).maybePop(),
+              onTogglePlay: () => ref.read(playbackControllerProvider.notifier).togglePlay(),
+              onNext: () => ref.read(playbackControllerProvider.notifier).next(),
+              onPrevious: () => ref.read(playbackControllerProvider.notifier).previous(),
+              onSeek: (Duration d) => ref.read(playbackControllerProvider.notifier).seek(d),
+              onSeekBy: (Duration d) => ref.read(playbackControllerProvider.notifier).seekBy(d),
             ),
           ],
         ),
@@ -299,15 +280,15 @@ class _AudioStage extends StatelessWidget {
 // ------------------------------------------------------------------ 手势
 class _GestureLayer extends StatefulWidget {
   const _GestureLayer({
-    required this.onTap,
     required this.onSeekBy,
     required this.onScrubbing,
     required this.onBoostStart,
     required this.onBoostEnd,
   });
 
-  final VoidCallback onTap;
+  /// 相对跳转（双击左右两侧）。**传偏移量**：控制器自己把它加到当前位置上。
   final void Function(Duration) onSeekBy;
+
   final void Function(Duration) onScrubbing;
   final VoidCallback onBoostStart;
   final VoidCallback onBoostEnd;
@@ -334,7 +315,6 @@ class _GestureLayerState extends State<_GestureLayer> {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
       onDoubleTapDown: (TapDownDetails d) => _doubleTapPosition = d.localPosition,
       onDoubleTap: () {
         final Offset? pos = _doubleTapPosition;
@@ -463,7 +443,7 @@ class _Controls extends ConsumerWidget {
     required this.onNext,
     required this.onPrevious,
     required this.onSeek,
-    required this.onInteraction,
+    required this.onSeekBy,
   });
 
   final PlaybackState state;
@@ -473,8 +453,17 @@ class _Controls extends ConsumerWidget {
   final VoidCallback onTogglePlay;
   final VoidCallback onNext;
   final VoidCallback onPrevious;
+
+  /// 绝对定位：拖进度条、点轨道。
   final void Function(Duration) onSeek;
-  final VoidCallback onInteraction;
+
+  /// 相对跳转：±10 秒那两颗按钮。
+  ///
+  /// **必须和 [onSeek] 是两个回调。** 上一版把这两颗按钮接到了 [onSeek] 上，
+  /// 而它们传进来的是 `Duration(seconds: ±10)` 这种偏移量，于是变成
+  /// "跳到第 -10 秒 / 第 +10 秒"，被控制器夹到 0 之后两颗按钮都回到开头。
+  /// 接线错在参数语义，不在按钮也不在控制器。
+  final void Function(Duration) onSeekBy;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -548,7 +537,7 @@ class _Controls extends ConsumerWidget {
             ),
             const Spacer(),
 
-            // 底部控制区
+            // 底部控制区。自上而下：快捷入口排 → 进度条 → 传输键。
             Padding(
               padding: EdgeInsets.fromLTRB(
                 HazeSpacing.lg,
@@ -559,11 +548,22 @@ class _Controls extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
+                  _QuickActionRow(
+                    onRate: () => _showRateSheet(
+                      context,
+                      ref,
+                      ref.read(playbackControllerProvider.notifier),
+                      state.rate,
+                    ),
+                    onEqualizer: () => _showEqualizerSheet(context, ref),
+                    onPlaylist: () => _showQueueSheet(context, ref),
+                    onMore: () => _showMoreSheet(context, ref),
+                  ),
+                  const SizedBox(height: HazeSpacing.sm),
                   _SeekBar(
                     position: state.position,
                     duration: state.duration > Duration.zero ? state.duration : entry.duration,
                     onSeek: onSeek,
-                    onInteraction: onInteraction,
                   ),
                   const SizedBox(height: HazeSpacing.sm),
                   _TransportRow(
@@ -573,10 +573,8 @@ class _Controls extends ConsumerWidget {
                     onTogglePlay: onTogglePlay,
                     onNext: onNext,
                     onPrevious: onPrevious,
-                    onSeekBy: onSeek,
+                    onSeekBy: onSeekBy,
                   ),
-                  const SizedBox(height: HazeSpacing.sm),
-                  _ToolRow(entry: entry, state: state),
                   if (isLandscape) const SizedBox(height: HazeSpacing.sm),
                 ],
               ),
@@ -593,13 +591,11 @@ class _SeekBar extends StatefulWidget {
     required this.position,
     required this.duration,
     required this.onSeek,
-    required this.onInteraction,
   });
 
   final Duration position;
   final Duration duration;
   final void Function(Duration) onSeek;
-  final VoidCallback onInteraction;
 
   @override
   State<_SeekBar> createState() => _SeekBarState();
@@ -624,7 +620,6 @@ class _SeekBarState extends State<_SeekBar> {
             void update(double dx) {
               final double ratio = (dx / constraints.maxWidth).clamp(0.0, 1.0);
               setState(() => _dragRatio = ratio);
-              widget.onInteraction();
             }
 
             return GestureDetector(
@@ -720,6 +715,8 @@ class _TransportRow extends StatelessWidget {
   final VoidCallback onTogglePlay;
   final VoidCallback onNext;
   final VoidCallback onPrevious;
+
+  /// 相对跳转。±10 秒按钮传的是偏移量，不是目标位置（见 [_Controls.onSeekBy]）。
   final void Function(Duration) onSeekBy;
 
   @override
@@ -734,7 +731,7 @@ class _TransportRow extends StatelessWidget {
         ),
         const SizedBox(width: 24),
         _RoundIcon(
-          seekForward: false,
+          icon: HazeIcons.seekBack10,
           size: 28,
           onTap: () => onSeekBy(const Duration(seconds: -10)),
         ),
@@ -754,7 +751,7 @@ class _TransportRow extends StatelessWidget {
         ),
         const SizedBox(width: 16),
         _RoundIcon(
-          seekForward: true,
+          icon: HazeIcons.seekForward10,
           size: 28,
           onTap: () => onSeekBy(const Duration(seconds: 10)),
         ),
@@ -771,108 +768,117 @@ class _TransportRow extends StatelessWidget {
 
 class _RoundIcon extends StatelessWidget {
   const _RoundIcon({
+    required this.icon,
     required this.size,
-    this.icon,
-    this.seekForward,
     this.onTap,
   });
 
+  final HazeIconData icon;
   final double size;
 
-  /// 普通图标。与 [seekForward] 二选一。
-  final HazeIconData? icon;
-
-  /// 非空时改画"快进/快退 10 秒"图标，true 表示快进（正放）。
-  ///
-  /// 单独一个开关是必要的：这类图标不是 [HazeIconData]（环里还要排秒数），
-  /// 但染色规则与 [onTap] 的禁用态绑定，只能留在本组件里统一决定。
-  final bool? seekForward;
-
+  /// 为空表示当前不可用（队首/队尾），图标压暗且不响应点击。
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final Color color = onTap == null ? Colors.white24 : Colors.white;
-    final HazeIconData? glyph = icon;
-    final bool? seek = seekForward;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(8),
-        child: seek == null
-            ? HazeIcon(glyph!, size: size, color: color)
-            : HazeSeek10Icon(seconds: 10, forward: seek, size: size, color: color),
+        child: HazeIcon(
+          icon,
+          size: size,
+          color: onTap == null ? Colors.white24 : Colors.white,
+        ),
       ),
     );
   }
 }
 
-class _ToolRow extends ConsumerWidget {
-  const _ToolRow({required this.entry, required this.state});
+/// 进度条正上方那排快捷入口：倍速 · 均衡器 · 播放列表 · 更多。
+///
+/// 这一排**取代**了原来底部那行 chip（1.0× / 字幕 / 音轨 / 定时 / 循环）：
+/// 同一个功能只许有一个入口，所以字幕、睡眠定时、循环都收进「更多」，
+/// 而倍速与播放列表升格成独立按钮。
+///
+/// 样式统一走"图标 + 下面一行小字"，不再用玻璃胶囊：这一排压在纯黑画面上，
+/// 胶囊的半透明底会在黑底上糊成一团，纯白图标 + 白色小字反而最清楚，
+/// 也正好和传输键那一排的重量感对齐。
+class _QuickActionRow extends StatelessWidget {
+  const _QuickActionRow({
+    required this.onRate,
+    required this.onEqualizer,
+    required this.onPlaylist,
+    required this.onMore,
+  });
 
-  final MediaEntry entry;
-  final PlaybackState state;
+  final VoidCallback onRate;
+  final VoidCallback onEqualizer;
+  final VoidCallback onPlaylist;
+  final VoidCallback onMore;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final HazeType type = HazeType.of(context);
-    final PlaybackController controller = ref.read(playbackControllerProvider.notifier);
-    final LoopMode loop = ref.watch(settingsProvider.select((AppSettings s) => s.loopMode));
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: <Widget>[
+        _QuickAction(icon: HazeIcons.speed, label: '倍速', onTap: onRate),
+        _QuickAction(icon: HazeIcons.equalizer, label: '均衡器', onTap: onEqualizer),
+        _QuickAction(icon: HazeIcons.playlist, label: '播放列表', onTap: onPlaylist),
+        _QuickAction(icon: HazeIcons.more, label: '更多', onTap: onMore),
+      ],
+    );
+  }
+}
 
-    // 用 Wrap 而不是 Row：多了"循环"这一颗之后，窄屏（或"2× · 加速"+"60:00"
-    // 这种长文案同时出现时）一行排不下。放得下时 Wrap 的 spaceEvenly 与原来的
-    // Row 一致，放不下时折行，不会溢出。
-    //
-    // `width: double.infinity` 不能省：Wrap 在松约束下会收缩到内容宽度，
-    // 那样 spaceEvenly 就没有富余空间可分了，几颗 chip 会挤在中间一小坨。
-    return SizedBox(
-      width: double.infinity,
-      child: Wrap(
-        alignment: WrapAlignment.spaceEvenly,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: HazeSpacing.xs,
-        runSpacing: HazeSpacing.xs,
-        children: <Widget>[
-          _ToolChip(
-            label: state.rateBoost ? '2× · 加速' : _formatRate(state.rate),
-            onTap: () => _showRateSheet(context, ref, controller, state.rate),
-          ),
-          _ToolChip(
-            label: '字幕',
-            onTap: () => _showSubtitleSheet(context, ref),
-          ),
-          _ToolChip(
-            label: '音轨',
-            onTap: () => _showAudioSheet(context, ref),
-          ),
-          _ToolChip(
-            label: state.sleepRemaining == null
-                ? '定时'
-                : formatDuration(state.sleepRemaining!),
-            active: state.sleepRemaining != null,
-            onTap: () => _showSleepSheet(context, controller),
-          ),
-          // 循环：点一下换下一种，图标+文案跟着变。
-          // 「顺序播放」是默认状态，用同一枚 repeat 图标压暗表示"没开"；
-          // 另外三种都是用户主动开起来的，亮着，且各有自己的图标。
-          _ToolChip(
-            icon: _loopIcon(loop),
-            label: _loopShortLabel(loop),
-            active: loop != LoopMode.off,
-            onTap: () {
-              final LoopMode nextMode =
-                  LoopMode.values[(loop.index + 1) % LoopMode.values.length];
-              ref.read(settingsProvider.notifier).setLoopMode(nextMode);
-            },
-          ),
-        ].map((Widget w) => DefaultTextStyle.merge(style: type.caption, child: w)).toList(),
+/// 快捷入口里的一颗：上面图标、下面小字。
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final HazeIconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressableScale(
+      onTap: onTap,
+      scale: 0.92,
+      child: Padding(
+        // 上下留一点内边距，扩大点击热区：图标本身只有 22 像素高，
+        // 手指按上去会经常点到字与图标之间的缝里。
+        padding: const EdgeInsets.symmetric(
+          horizontal: HazeSpacing.md,
+          vertical: HazeSpacing.xs,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            HazeIcon(icon, size: 22, color: Colors.white),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                height: 1.1,
+                fontWeight: FontWeight.w500,
+                // 黑底上必须显式给白：主题是浅色的，默认文字色是近黑。
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// 底部工具行里那颗按钮的短文案（两个字，尽量不挤动别的 chip）。
+/// 「更多」弹层里那颗循环按钮的短文案（两个字，跟在"循环播放 · "后面）。
 String _loopShortLabel(LoopMode mode) => switch (mode) {
       LoopMode.off => '顺序',
       LoopMode.one => '单曲',
@@ -880,112 +886,65 @@ String _loopShortLabel(LoopMode mode) => switch (mode) {
       LoopMode.shuffle => '随机',
     };
 
-HazeIconData _loopIcon(LoopMode mode) => switch (mode) {
-      // 顺序播放没有专门的图标：用 repeat 压暗（active = false）表达"未开启"，
-      // 比再造一枚"禁止循环"的斜杠图标干净。
-      LoopMode.off => HazeIcons.repeat,
-      LoopMode.one => HazeIcons.repeatOne,
-      LoopMode.all => HazeIcons.repeat,
-      LoopMode.shuffle => HazeIcons.shuffle,
-    };
-
-String _formatRate(double rate) {
-  final String s = rate.toStringAsFixed(2);
-  return '${s.endsWith('0') ? s.substring(0, s.length - 1) : s}×';
-}
-
-class _ToolChip extends StatelessWidget {
-  const _ToolChip({required this.label, this.onTap, this.active = false, this.icon});
-
-  final String label;
-  final VoidCallback? onTap;
-  final bool active;
-
-  /// 行首的小图标。为空时只排文字——原有那几颗 chip 的渲染因此逐像素不变。
-  final HazeIconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color foreground = active ? Colors.white : Colors.white70;
-    final Widget text = Text(
-      label,
-      style: TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-        color: foreground,
-      ),
-    );
-    return GestureDetector(
-      onTap: onTap,
-      child: GlassSurface(
-        radius: HazeRadius.pill,
-        blur: 14,
-        opacity: active ? 0.24 : 0.10,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: icon == null
-            ? text
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  HazeIcon(icon!, size: 15, color: foreground),
-                  const SizedBox(width: 5),
-                  text,
-                ],
-              ),
-      ),
-    );
-  }
-}
-
 // ------------------------------------------------------------------ 弹层
 
-/// 右上角「更多」。
+/// 右上角那颗「更多」与快捷排里的「更多」共用的弹层。
 ///
-/// 屏幕旋转按钮换成了它：旋转在手机上是系统自己会做的事，而倍速、字幕、音轨、
-/// 定时这些入口原先散在底部工具行与顶栏两处。现在顶栏只留一个入口，
-/// 里面按"这一批是什么 → 最常调 → 轨道类 → 离开时才用"的顺序排列。
+/// 屏幕旋转按钮换成了它：旋转在手机上是系统自己会做的事，而字幕、睡眠定时、
+/// 循环这些入口原先散在底部工具行与顶栏两处。现在顶栏只留一个入口，
+/// 里面按"轨道类 → 怎么播 → 离开时才用"的顺序排列。
 ///
 /// 弹层里的文字必须显式给白色：浅色主题下 [HazeType] 是近黑色，
 /// 压在黑色画面上等于没写字。
+///
+/// **这里不再放倍速与播放列表。** 它们已经升格成进度条上方那排的独立按钮，
+/// 同一个功能留两个入口，用户就得先猜"哪个才是真的"。
 Future<void> _showMoreSheet(BuildContext context, WidgetRef ref) async {
-  const Map<String, String> entries = <String, String>{
-    'playlist': '播放列表',
-    'rate': '倍速',
-    'subtitle': '字幕',
-    'audio': '音轨',
-    'sleep': '睡眠定时',
-  };
   final PlaybackState state = ref.read(playbackControllerProvider);
-  final AppSettings settings = ref.read(settingsProvider);
+  final LoopMode loop = ref.read(settingsProvider).loopMode;
+  final Duration? sleep = state.sleepRemaining;
 
   final String? picked = await showHazeGlassSheet<String>(
     context,
     title: '更多',
     foreground: Colors.white,
     secondaryForeground: Colors.white70,
-    subtitle: '${_formatRate(state.rate)} · ${settings.loopMode.label}',
     children: <Widget>[
-      for (final MapEntry<String, String> e in entries.entries)
-        HazeSheetRow(
-          label: e.value,
-          onTap: () => Navigator.of(context).pop(e.key),
-        ),
+      HazeSheetRow(
+        label: '字幕',
+        onTap: () => Navigator.of(context).pop('subtitle'),
+      ),
+      // 音轨：有意不开放（原来的 chip 与弹层入口都已删除）。绝大多数文件只有一条默认
+      // 音轨，切了看不出变化；等能做到"按文件类型筛选"再放出来，引擎能力仍在
+      // PlayerEngine.audioChoices。
+      //
+      // 循环：点一下换下一种，文案与勾选跟着当前模式走。
+      // 「顺序播放」是默认状态，不勾（就是没开循环）。
+      HazeSheetRow(
+        label: '循环播放 · ${_loopShortLabel(loop)}',
+        selected: loop != LoopMode.off,
+        onTap: () => Navigator.of(context).pop('loop'),
+      ),
+      HazeSheetRow(
+        label: sleep == null ? '睡眠定时' : '睡眠定时 · ${formatDuration(sleep)}',
+        selected: sleep != null,
+        onTap: () => Navigator.of(context).pop('sleep'),
+      ),
     ],
   );
   if (picked == null || !context.mounted) return;
 
-  final PlaybackController controller =
-      ref.read(playbackControllerProvider.notifier);
-  if (picked == 'playlist') {
-    await _showQueueSheet(context, ref);
-  } else if (picked == 'rate') {
-    await _showRateSheet(context, ref, controller, state.rate);
-  } else if (picked == 'subtitle') {
+  if (picked == 'subtitle') {
     await _showSubtitleSheet(context, ref);
-  } else if (picked == 'audio') {
-    await _showAudioSheet(context, ref);
+  } else if (picked == 'loop') {
+    // 循环是"状态"而不是"弹层"：这一行点一下直接切到下一种模式，
+    // 不再弹第二层让用户确认。四种模式转一圈回到原点是刻意的取舍——
+    // 循环方式只有 4 个值，多一层确认比转一圈更烦。
+    final LoopMode next =
+        LoopMode.values[(loop.index + 1) % LoopMode.values.length];
+    ref.read(settingsProvider.notifier).setLoopMode(next);
   } else if (picked == 'sleep') {
-    await _showSleepSheet(context, controller);
+    await _showSleepSheet(context, ref.read(playbackControllerProvider.notifier));
   }
 }
 
@@ -1372,31 +1331,46 @@ Future<void> _showSubtitleSheet(BuildContext context, WidgetRef ref) async {
   });
 }
 
-Future<void> _showAudioSheet(BuildContext context, WidgetRef ref) async {
-  final List<TrackChoice> tracks = ref.read(audioTracksProvider);
+/// 均衡器弹层：预设列表，点一下立刻生效。
+///
+/// 只做预设、不做 10 段滑杆：mpv 的 `af` 是"一条滤镜串"，滑块每动一格就得重建
+/// 整条链，而手机扬声器上人也听不出单段的微调——预设把这件事一次做完。
+Future<void> _showEqualizerSheet(BuildContext context, WidgetRef ref) async {
   final PlayerEngine engine = ref.read(engineProvider);
-  if (tracks.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('这个文件没有可切换的音轨')),
-    );
-    return;
-  }
-  await showHazeGlassSheet<TrackChoice>(
+  final String current = ref.read(settingsProvider).equalizerPreset;
+
+  final String? picked = await showHazeGlassSheet<String>(
     context,
-    title: '音轨',
+    title: '均衡器',
     foreground: Colors.white,
     secondaryForeground: Colors.white70,
+    subtitle: '点一下立即生效',
     children: <Widget>[
-      for (final TrackChoice t in tracks)
+      for (final EqualizerPreset preset in equalizerPresets)
         HazeSheetRow(
-          label: t.label,
-          selected: t.isDefault,
-          onTap: () => Navigator.of(context).pop(t),
+          label: preset.label,
+          selected: preset.id == current,
+          onTap: () => Navigator.of(context).pop(preset.id),
         ),
     ],
-  ).then((TrackChoice? choice) async {
-    if (choice != null) await engine.selectAudioTrack(choice.id);
-  });
+  );
+  if (picked == null || !context.mounted) return;
+
+  final EqualizerPreset preset = equalizerPresetById(picked);
+  final bool applied = await applyEqualizerPreset(engine.player, preset);
+  if (!applied) {
+    // 内核不给写 `af`（或拿不到 NativePlayer）时只提示一句，别崩、也别假装成功：
+    // 用户以为开了均衡器却听不出变化，比直接说"不支持"更糟。
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('这个内核不支持均衡器')),
+      );
+    }
+    return;
+  }
+  // 只有真生效了才记住。否则换文件时又会去挂一次注定失败的滤镜，
+  // 而那条路径只会打一行日志、界面毫无反馈——存下来等于留了个哑雷。
+  ref.read(settingsProvider.notifier).setEqualizerPreset(preset.id);
 }
 
 Future<void> _showSleepSheet(BuildContext context, PlaybackController controller) async {
