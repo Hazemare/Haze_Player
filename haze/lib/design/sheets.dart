@@ -5,6 +5,27 @@ import 'haze_colors.dart';
 import 'haze_theme.dart';
 import 'icons.dart';
 
+/// 弹层里的前景色。
+///
+/// 播放页的弹层浮在黑色画面上，而浅色主题下 [HazeType] 的主文字是近黑色，
+/// 直接画上去等于没写字。所以弹层自己带一档前景色：默认取当前主题的主文字色，
+/// 「发现」页这类普通页面不传参数，渲染结果与从前一致。
+///
+/// 用 [InheritedWidget] 往下传而不是逐行传参：一张弹层里通常有十几行文字，
+/// 让 [HazeSheetRow] 自己往上取，调用方只需在弹层这一层写一次。
+class _SheetInk extends InheritedWidget {
+  const _SheetInk({required this.foreground, required super.child});
+
+  final Color foreground;
+
+  static _SheetInk? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SheetInk>();
+
+  @override
+  bool updateShouldNotify(_SheetInk oldWidget) =>
+      oldWidget.foreground != foreground;
+}
+
 /// 统一的玻璃底部弹层。
 ///
 /// 播放页的倍速/字幕/音轨/定时四处，和「发现」页的"加入播放列表"一处，
@@ -14,10 +35,17 @@ import 'icons.dart';
 ///
 /// 透明底 + `isScrollControlled` 是刻意的：让下面的画面透出来形成真正的模糊，
 /// 而不是糊一块灰。
+///
+/// [foreground] / [secondaryForeground] 是给"弹层背后是黑画面"的调用方准备的
+/// （播放页传白 / 白 70）。默认值是当前主题的主文字色与次级文字色，
+/// 所以不传也不会改变原先的观感。
 Future<T?> showHazeGlassSheet<T>(
   BuildContext context, {
   required String title,
   required List<Widget> children,
+  Color? foreground,
+  Color? secondaryForeground,
+  String? subtitle,
 }) {
   return showModalBottomSheet<T>(
     context: context,
@@ -25,8 +53,11 @@ Future<T?> showHazeGlassSheet<T>(
     barrierColor: Colors.black38,
     isScrollControlled: true,
     builder: (BuildContext context) {
+      final HazeColors haze = HazeColors.of(context);
       final HazeType type = HazeType.of(context);
       final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
+      final Color titleColor = foreground ?? haze.label;
+      final Color secondaryColor = secondaryForeground ?? haze.labelSecondary;
       return Padding(
         padding: EdgeInsets.only(bottom: padding.bottom),
         child: GlassSurface(
@@ -34,24 +65,41 @@ Future<T?> showHazeGlassSheet<T>(
           blur: 30,
           margin: const EdgeInsets.all(HazeSpacing.sm),
           padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  HazeSpacing.lg,
-                  HazeSpacing.sm,
-                  HazeSpacing.lg,
-                  HazeSpacing.sm,
+          child: _SheetInk(
+            foreground: titleColor,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    HazeSpacing.lg,
+                    HazeSpacing.sm,
+                    HazeSpacing.lg,
+                    HazeSpacing.sm,
+                  ),
+                  child: Text(title, style: type.headline.copyWith(color: titleColor)),
                 ),
-                child: Text(title, style: type.headline),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: children),
+                if (subtitle != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      HazeSpacing.lg,
+                      0,
+                      HazeSpacing.lg,
+                      HazeSpacing.sm,
+                    ),
+                    child: Text(
+                      subtitle,
+                      textAlign: TextAlign.center,
+                      style: type.footnote.copyWith(color: secondaryColor),
+                    ),
+                  ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: children),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -61,11 +109,14 @@ Future<T?> showHazeGlassSheet<T>(
 
 /// 弹层里的一行：左标签 + 可选的勾选。
 ///
-/// 播放页那份带 `selected`（当前倍速/字幕轨打勾），「发现」页那份没有；
+/// 播放页那份带 `selected`（当前字幕轨 / 音轨打勾），「发现」页那份没有；
 /// 合并后 `selected` 默认 false，两边的渲染不变。
 ///
 /// [maxLines] / [overflow] 同理是显式参数而不是写死：播放页的轨道名允许换行，
 /// 「发现」页的播放列表名单行截断，两者原本就是这样，不合并这个差异。
+///
+/// [color] 为空时依次取 [showHazeGlassSheet] 给的前景色、主题主文字色——
+/// 于是播放页那几张弹层能整片转白，而「发现」页仍是原来的颜色。
 class HazeSheetRow extends StatelessWidget {
   const HazeSheetRow({
     super.key,
@@ -74,6 +125,7 @@ class HazeSheetRow extends StatelessWidget {
     this.selected = false,
     this.maxLines,
     this.overflow,
+    this.color,
   });
 
   final String label;
@@ -82,10 +134,15 @@ class HazeSheetRow extends StatelessWidget {
   final int? maxLines;
   final TextOverflow? overflow;
 
+  /// 覆盖本行文字色。用于"关闭字幕""关闭定时"这类次要行。
+  final Color? color;
+
   @override
   Widget build(BuildContext context) {
     final HazeColors haze = HazeColors.of(context);
     final HazeType type = HazeType.of(context);
+    final Color labelColor =
+        color ?? _SheetInk.maybeOf(context)?.foreground ?? haze.label;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -97,7 +154,7 @@ class HazeSheetRow extends StatelessWidget {
                 label,
                 maxLines: maxLines,
                 overflow: overflow,
-                style: type.callout,
+                style: type.callout.copyWith(color: labelColor),
               ),
             ),
             if (selected) HazeIcon(HazeIcons.check, size: 18, color: haze.accent),

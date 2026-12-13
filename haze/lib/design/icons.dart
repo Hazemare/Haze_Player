@@ -38,6 +38,7 @@ abstract final class HazeIcons {
   static const HazeIconData info = HazeIconData('info');
   static const HazeIconData chevronLeft = HazeIconData('chevronLeft');
   static const HazeIconData chevronRight = HazeIconData('chevronRight');
+  static const HazeIconData more = HazeIconData('more');
   static const HazeIconData rotate = HazeIconData('rotate');
   static const HazeIconData play = HazeIconData('play');
   static const HazeIconData pause = HazeIconData('pause');
@@ -55,6 +56,9 @@ abstract final class HazeIcons {
   static const HazeIconData dragHandle = HazeIconData('dragHandle');
   static const HazeIconData playlist = HazeIconData('playlist');
   static const HazeIconData playlistAdd = HazeIconData('playlistAdd');
+  static const HazeIconData repeat = HazeIconData('repeat');
+  static const HazeIconData repeatOne = HazeIconData('repeatOne');
+  static const HazeIconData shuffle = HazeIconData('shuffle');
   static const HazeIconData musicLibrary = HazeIconData('musicLibrary');
   static const HazeIconData videoLibrary = HazeIconData('videoLibrary');
   static const HazeIconData compass = HazeIconData('compass');

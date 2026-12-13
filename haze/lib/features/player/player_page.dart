@@ -122,22 +122,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
     if (_controlsVisible) _scheduleHide();
   }
 
-  Future<void> _toggleOrientation(Size size) async {
-    final bool isLandscape = size.width > size.height;
-    if (!isLandscape) {
-      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]);
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final PlaybackState state = ref.watch(playbackControllerProvider);
@@ -210,7 +194,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> with WidgetsBindingObse
                   onNext: () => ref.read(playbackControllerProvider.notifier).next(),
                   onPrevious: () => ref.read(playbackControllerProvider.notifier).previous(),
                   onSeek: (Duration d) => ref.read(playbackControllerProvider.notifier).seek(d),
-                  onRotate: () => _toggleOrientation(size),
                   onInteraction: _scheduleHide,
                 ),
               ),
@@ -480,7 +463,6 @@ class _Controls extends ConsumerWidget {
     required this.onNext,
     required this.onPrevious,
     required this.onSeek,
-    required this.onRotate,
     required this.onInteraction,
   });
 
@@ -492,13 +474,18 @@ class _Controls extends ConsumerWidget {
   final VoidCallback onNext;
   final VoidCallback onPrevious;
   final void Function(Duration) onSeek;
-  final VoidCallback onRotate;
   final VoidCallback onInteraction;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final HazeType type = HazeType.of(context);
     final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
+    // 列表循环 / 随机播放时，队首的"上一首"和队尾的"下一首"仍然是可用的：
+    // 它们会绕到另一端。顺序播放保持原样——到底就是到底。
+    final LoopMode loop = ref.watch(settingsProvider.select((AppSettings s) => s.loopMode));
+    final bool canPrevious =
+        state.canPrevious || state.position > Duration.zero || loop != LoopMode.off;
+    final bool canNext = state.canNext || loop != LoopMode.off;
 
     return Container(
       decoration: const BoxDecoration(
@@ -550,11 +537,11 @@ class _Controls extends ConsumerWidget {
                     ),
                   ),
                   HazeCircleButton(
-                    icon: HazeIcons.rotate,
+                    icon: HazeIcons.more,
                     size: 40,
                     scrim: Colors.white.withValues(alpha: 0.16),
                     iconColor: Colors.white,
-                    onTap: onRotate,
+                    onTap: () => _showMoreSheet(context, ref),
                   ),
                 ],
               ),
@@ -581,6 +568,8 @@ class _Controls extends ConsumerWidget {
                   const SizedBox(height: HazeSpacing.sm),
                   _TransportRow(
                     state: state,
+                    canPrevious: canPrevious,
+                    canNext: canNext,
                     onTogglePlay: onTogglePlay,
                     onNext: onNext,
                     onPrevious: onPrevious,
@@ -713,6 +702,8 @@ class _SeekBarState extends State<_SeekBar> {
 class _TransportRow extends StatelessWidget {
   const _TransportRow({
     required this.state,
+    required this.canPrevious,
+    required this.canNext,
     required this.onTogglePlay,
     required this.onNext,
     required this.onPrevious,
@@ -720,6 +711,12 @@ class _TransportRow extends StatelessWidget {
   });
 
   final PlaybackState state;
+
+  /// 是否允许前后切歌。由 [_Controls] 按循环模式算好传进来：
+  /// 队列首尾能不能绕，取决于用户选的循环方式，而不是队列本身。
+  final bool canPrevious;
+  final bool canNext;
+
   final VoidCallback onTogglePlay;
   final VoidCallback onNext;
   final VoidCallback onPrevious;
@@ -733,7 +730,7 @@ class _TransportRow extends StatelessWidget {
         _RoundIcon(
           icon: HazeIcons.skipPrevious,
           size: 30,
-          onTap: state.canPrevious || state.position > Duration.zero ? onPrevious : null,
+          onTap: canPrevious ? onPrevious : null,
         ),
         const SizedBox(width: 24),
         _RoundIcon(
@@ -765,7 +762,7 @@ class _TransportRow extends StatelessWidget {
         _RoundIcon(
           icon: HazeIcons.skipNext,
           size: 30,
-          onTap: state.canNext ? onNext : null,
+          onTap: canNext ? onNext : null,
         ),
       ],
     );
@@ -821,48 +818,103 @@ class _ToolRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final HazeType type = HazeType.of(context);
     final PlaybackController controller = ref.read(playbackControllerProvider.notifier);
+    final LoopMode loop = ref.watch(settingsProvider.select((AppSettings s) => s.loopMode));
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: <Widget>[
-        _ToolChip(
-          label: state.rateBoost ? '2× · 加速' : _formatRate(state.rate),
-          onTap: () => _showRateSheet(context, ref, controller, state.rate),
-        ),
-        _ToolChip(
-          label: '字幕',
-          onTap: () => _showSubtitleSheet(context, ref),
-        ),
-        _ToolChip(
-          label: '音轨',
-          onTap: () => _showAudioSheet(context, ref),
-        ),
-        _ToolChip(
-          label: state.sleepRemaining == null
-              ? '定时'
-              : formatDuration(state.sleepRemaining!),
-          active: state.sleepRemaining != null,
-          onTap: () => _showSleepSheet(context, controller),
-        ),
-      ].map((Widget w) => DefaultTextStyle.merge(style: type.caption, child: w)).toList(),
+    // 用 Wrap 而不是 Row：多了"循环"这一颗之后，窄屏（或"2× · 加速"+"60:00"
+    // 这种长文案同时出现时）一行排不下。放得下时 Wrap 的 spaceEvenly 与原来的
+    // Row 一致，放不下时折行，不会溢出。
+    //
+    // `width: double.infinity` 不能省：Wrap 在松约束下会收缩到内容宽度，
+    // 那样 spaceEvenly 就没有富余空间可分了，几颗 chip 会挤在中间一小坨。
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: HazeSpacing.xs,
+        runSpacing: HazeSpacing.xs,
+        children: <Widget>[
+          _ToolChip(
+            label: state.rateBoost ? '2× · 加速' : _formatRate(state.rate),
+            onTap: () => _showRateSheet(context, ref, controller, state.rate),
+          ),
+          _ToolChip(
+            label: '字幕',
+            onTap: () => _showSubtitleSheet(context, ref),
+          ),
+          _ToolChip(
+            label: '音轨',
+            onTap: () => _showAudioSheet(context, ref),
+          ),
+          _ToolChip(
+            label: state.sleepRemaining == null
+                ? '定时'
+                : formatDuration(state.sleepRemaining!),
+            active: state.sleepRemaining != null,
+            onTap: () => _showSleepSheet(context, controller),
+          ),
+          // 循环：点一下换下一种，图标+文案跟着变。
+          // 「顺序播放」是默认状态，用同一枚 repeat 图标压暗表示"没开"；
+          // 另外三种都是用户主动开起来的，亮着，且各有自己的图标。
+          _ToolChip(
+            icon: _loopIcon(loop),
+            label: _loopShortLabel(loop),
+            active: loop != LoopMode.off,
+            onTap: () {
+              final LoopMode nextMode =
+                  LoopMode.values[(loop.index + 1) % LoopMode.values.length];
+              ref.read(settingsProvider.notifier).setLoopMode(nextMode);
+            },
+          ),
+        ].map((Widget w) => DefaultTextStyle.merge(style: type.caption, child: w)).toList(),
+      ),
     );
-  }
-
-  static String _formatRate(double rate) {
-    final String s = rate.toStringAsFixed(2);
-    return '${s.endsWith('0') ? s.substring(0, s.length - 1) : s}×';
   }
 }
 
+/// 底部工具行里那颗按钮的短文案（两个字，尽量不挤动别的 chip）。
+String _loopShortLabel(LoopMode mode) => switch (mode) {
+      LoopMode.off => '顺序',
+      LoopMode.one => '单曲',
+      LoopMode.all => '列表',
+      LoopMode.shuffle => '随机',
+    };
+
+HazeIconData _loopIcon(LoopMode mode) => switch (mode) {
+      // 顺序播放没有专门的图标：用 repeat 压暗（active = false）表达"未开启"，
+      // 比再造一枚"禁止循环"的斜杠图标干净。
+      LoopMode.off => HazeIcons.repeat,
+      LoopMode.one => HazeIcons.repeatOne,
+      LoopMode.all => HazeIcons.repeat,
+      LoopMode.shuffle => HazeIcons.shuffle,
+    };
+
+String _formatRate(double rate) {
+  final String s = rate.toStringAsFixed(2);
+  return '${s.endsWith('0') ? s.substring(0, s.length - 1) : s}×';
+}
+
 class _ToolChip extends StatelessWidget {
-  const _ToolChip({required this.label, this.onTap, this.active = false});
+  const _ToolChip({required this.label, this.onTap, this.active = false, this.icon});
 
   final String label;
   final VoidCallback? onTap;
   final bool active;
 
+  /// 行首的小图标。为空时只排文字——原有那几颗 chip 的渲染因此逐像素不变。
+  final HazeIconData? icon;
+
   @override
   Widget build(BuildContext context) {
+    final Color foreground = active ? Colors.white : Colors.white70;
+    final Widget text = Text(
+      label,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: foreground,
+      ),
+    );
     return GestureDetector(
       onTap: onTap,
       child: GlassSurface(
@@ -870,14 +922,16 @@ class _ToolChip extends StatelessWidget {
         blur: 14,
         opacity: active ? 0.24 : 0.10,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: active ? Colors.white : Colors.white70,
-          ),
-        ),
+        child: icon == null
+            ? text
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  HazeIcon(icon!, size: 15, color: foreground),
+                  const SizedBox(width: 5),
+                  text,
+                ],
+              ),
       ),
     );
   }
@@ -885,28 +939,404 @@ class _ToolChip extends StatelessWidget {
 
 // ------------------------------------------------------------------ 弹层
 
+/// 右上角「更多」。
+///
+/// 屏幕旋转按钮换成了它：旋转在手机上是系统自己会做的事，而倍速、字幕、音轨、
+/// 定时这些入口原先散在底部工具行与顶栏两处。现在顶栏只留一个入口，
+/// 里面按"这一批是什么 → 最常调 → 轨道类 → 离开时才用"的顺序排列。
+///
+/// 弹层里的文字必须显式给白色：浅色主题下 [HazeType] 是近黑色，
+/// 压在黑色画面上等于没写字。
+Future<void> _showMoreSheet(BuildContext context, WidgetRef ref) async {
+  const Map<String, String> entries = <String, String>{
+    'playlist': '播放列表',
+    'rate': '倍速',
+    'subtitle': '字幕',
+    'audio': '音轨',
+    'sleep': '睡眠定时',
+  };
+  final PlaybackState state = ref.read(playbackControllerProvider);
+  final AppSettings settings = ref.read(settingsProvider);
+
+  final String? picked = await showHazeGlassSheet<String>(
+    context,
+    title: '更多',
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
+    subtitle: '${_formatRate(state.rate)} · ${settings.loopMode.label}',
+    children: <Widget>[
+      for (final MapEntry<String, String> e in entries.entries)
+        HazeSheetRow(
+          label: e.value,
+          onTap: () => Navigator.of(context).pop(e.key),
+        ),
+    ],
+  );
+  if (picked == null || !context.mounted) return;
+
+  final PlaybackController controller =
+      ref.read(playbackControllerProvider.notifier);
+  if (picked == 'playlist') {
+    await _showQueueSheet(context, ref);
+  } else if (picked == 'rate') {
+    await _showRateSheet(context, ref, controller, state.rate);
+  } else if (picked == 'subtitle') {
+    await _showSubtitleSheet(context, ref);
+  } else if (picked == 'audio') {
+    await _showAudioSheet(context, ref);
+  } else if (picked == 'sleep') {
+    await _showSleepSheet(context, controller);
+  }
+}
+
+/// 播放列表：当前队列。点某一条直接跳过去，队列本身不丢。
+Future<void> _showQueueSheet(BuildContext context, WidgetRef ref) async {
+  final PlaybackState state = ref.read(playbackControllerProvider);
+  final List<MediaEntry> queue = state.queue;
+  if (queue.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('播放列表是空的')),
+    );
+    return;
+  }
+  await showHazeGlassSheet<MediaEntry>(
+    context,
+    title: '播放列表',
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
+    subtitle: '共 ${queue.length} 项 · 正在播放第 ${state.index + 1} 项',
+    children: <Widget>[
+      for (int i = 0; i < queue.length; i++)
+        HazeSheetRow(
+          label: queue[i].title,
+          selected: i == state.index,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          onTap: () => Navigator.of(context).pop(queue[i]),
+        ),
+    ],
+  ).then((MediaEntry? picked) async {
+    if (picked == null) return;
+    await ref
+        .read(playbackControllerProvider.notifier)
+        .playEntry(picked, queue: queue);
+  });
+}
+
+/// 倍速弹层：一条带刻度的滑杆。
+///
+/// **只有用户真正确认（拖动后按「完成」/「恢复 1.0×」）时才回写设置。**
+/// 上一版在弹层打开的一瞬间就把"当前倍速"写进 `settings.defaultRate`，
+/// 于是取消也照样生效；再叠上"每次打开文件都重新 setRate"，换一首歌倍速
+/// 就自己变了。现在 defaultRate 只表示"应用启动后的初始倍速"。
 Future<void> _showRateSheet(
   BuildContext context,
   WidgetRef ref,
   PlaybackController controller,
   double current,
 ) async {
-  const List<double> rates = <double>[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0];
   await showHazeGlassSheet<double>(
     context,
     title: '播放速度',
-    children: <Widget>[
-      for (final double r in rates)
-        HazeSheetRow(
-          label: r == 1.0 ? '正常 1×' : '$r×',
-          selected: (current - r).abs() < 0.001,
-          onTap: () => Navigator.of(context).pop(r),
-        ),
-    ],
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
+    subtitle: '0.5× – 3.0×，每档 0.1×',
+    children: <Widget>[_RatePanel(initial: current)],
   ).then((double? value) async {
-    if (value != null) await controller.setRate(value);
+    if (value == null) return;
+    await controller.setRate(value);
+    ref.read(settingsProvider.notifier).setDefaultRate(value);
   });
-  ref.read(settingsProvider.notifier).setDefaultRate(current);
+}
+
+/// 倍速滑杆本体：大号当前值 + 带刻度的滑杆 + 三个动作。
+class _RatePanel extends StatefulWidget {
+  const _RatePanel({required this.initial});
+
+  final double initial;
+
+  @override
+  State<_RatePanel> createState() => _RatePanelState();
+}
+
+class _RatePanelState extends State<_RatePanel> {
+  /// 状态存"第几个 0.1 档"，不存 double：
+  /// 刻度本来就是整数档，这样不会攒出 1.4000000000000001 这种浮点噪声。
+  late int _step = _snap(widget.initial);
+
+  static int _snap(double rate) {
+    final int step = (rate * 10).round();
+    // 旧版本允许 0.25× / 4×，落在新刻度之外。夹回来，别让滑块一开始就顶死在一端。
+    return step < _RateTrack.minStep
+        ? _RateTrack.minStep
+        : (step > _RateTrack.maxStep ? _RateTrack.maxStep : step);
+  }
+
+  double get _value => _step / 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final HazeType type = HazeType.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        HazeSpacing.xl,
+        0,
+        HazeSpacing.xl,
+        HazeSpacing.sm,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            '${_value.toStringAsFixed(1)}×',
+            textAlign: TextAlign.center,
+            // numeric 自带等宽数字：拖动时数字不会左右跳。
+            style: type.numeric.copyWith(
+              fontSize: 34,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: HazeSpacing.lg),
+          _RateTrack(
+            step: _step,
+            onChanged: (int step) => setState(() => _step = step),
+          ),
+          const SizedBox(height: HazeSpacing.md),
+          Row(
+            children: <Widget>[
+              _SheetAction(
+                label: '恢复 1.0×',
+                color: Colors.white70,
+                // 重置本身就是一次明确的确认：直接按 1.0× 收工，
+                // 不必让人先点它再点「完成」。
+                onTap: () => Navigator.of(context).pop(1.0),
+              ),
+              const Spacer(),
+              _SheetAction(
+                label: '取消',
+                color: Colors.white70,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: HazeSpacing.lg),
+              _SheetAction(
+                label: '完成',
+                color: Colors.black,
+                filled: true,
+                onTap: () => Navigator.of(context).pop(_value),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 弹层底部的一个文字动作。[filled] 为真时是实心白胶囊（主操作）。
+class _SheetAction extends StatelessWidget {
+  const _SheetAction({
+    required this.label,
+    required this.color,
+    required this.onTap,
+    this.filled = false,
+  });
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget text = Text(
+      label,
+      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
+    );
+    return PressableScale(
+      onTap: onTap,
+      child: filled
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(HazeRadius.pill),
+              ),
+              child: text,
+            )
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+              child: text,
+            ),
+    );
+  }
+}
+
+/// 带刻度的倍速滑杆。
+///
+/// 没有用 Material 的 `Slider`：它的可视轨道左右各缩进半个滑块的宽度，
+/// 刻度线要和轨道严格对齐，就得把那套内缩计算再抄一遍（而且随主题变）。
+/// 这里轨道、滑块、刻度共用同一段"滑块中心可走的区间"，
+/// 对齐是几何上的必然，不靠凑数。
+class _RateTrack extends StatelessWidget {
+  const _RateTrack({required this.step, required this.onChanged});
+
+  /// 0.1× 为一档：5 = 0.5×，30 = 3.0×。
+  static const int minStep = 5;
+  static const int maxStep = 30;
+
+  /// 滑块半径。轨道两端各留出这么多，滑块中心才能压到首尾刻度上。
+  static const double thumbRadius = 10;
+
+  final int step;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth;
+        final double span = width - thumbRadius * 2;
+        if (span <= 0) return const SizedBox.shrink();
+        final double fraction = (step - minStep) / (maxStep - minStep);
+
+        void emit(double dx) {
+          final double ratio = ((dx - thumbRadius) / span).clamp(0.0, 1.0);
+          final int next = (minStep + ratio * (maxStep - minStep)).round();
+          if (next != step) onChanged(next);
+        }
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          // 滑杆与刻度都按整行宽度铺开，两者的起点和终点必须重合。
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(
+              height: 36,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (TapDownDetails d) => emit(d.localPosition.dx),
+                onHorizontalDragStart: (DragStartDetails d) => emit(d.localPosition.dx),
+                onHorizontalDragUpdate: (DragUpdateDetails d) => emit(d.localPosition.dx),
+                child: Stack(
+                  children: <Widget>[
+                    // 槽
+                    Positioned(
+                      left: thumbRadius,
+                      right: thumbRadius,
+                      top: 16,
+                      height: 4,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    // 已走过的一段
+                    Positioned(
+                      left: thumbRadius,
+                      top: 16,
+                      height: 4,
+                      width: span * fraction,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    // 滑块：盒子左边缘 = 已走过的一段，所以中心正好落在
+                    // thumbRadius + span * fraction 上，与刻度同源。
+                    Positioned(
+                      left: span * fraction,
+                      top: 8,
+                      width: thumbRadius * 2,
+                      height: thumbRadius * 2,
+                      child: const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 26,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: const _RateTicksPainter(inset: thumbRadius),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 滑杆下面的刻度尺。
+///
+/// 长刻度（带数字）落在 0.5× / 1.0× / 2.0× / 3.0×——起点 0.5× 也算一个，
+/// 否则第一格没有标签，看着像少画了一根。其余每 0.1× 一格短线。
+class _RateTicksPainter extends CustomPainter {
+  const _RateTicksPainter({required this.inset});
+
+  /// 与 [_RateTrack.thumbRadius] 一致：刻度必须从滑块中心可达的位置起算。
+  final double inset;
+
+  static const List<int> _majorSteps = <int>[5, 10, 20, 30];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double span = size.width - inset * 2;
+    if (span <= 0) return;
+    final Paint minor = Paint()
+      ..color = Colors.white24
+      ..strokeWidth = 1
+      ..strokeCap = StrokeCap.round;
+    final Paint major = Paint()
+      ..color = Colors.white54
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+
+    for (int step = _RateTrack.minStep; step <= _RateTrack.maxStep; step++) {
+      final double x = inset +
+          span *
+              ((step - _RateTrack.minStep) /
+                  (_RateTrack.maxStep - _RateTrack.minStep));
+      final bool isMajor = _majorSteps.contains(step);
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, isMajor ? 8 : 4),
+        isMajor ? major : minor,
+      );
+      if (!isMajor) continue;
+      final TextPainter label = TextPainter(
+        text: TextSpan(
+          text: (step / 10).toStringAsFixed(1),
+          style: const TextStyle(
+            fontSize: 10,
+            height: 1,
+            color: Colors.white70,
+            fontFamily: HazeFonts.primary,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      // 两端的标签（0.5× 与 3.0×）居中会顶出画布，夹回可视范围内。
+      final double dx =
+          (x - label.width / 2).clamp(0.0, size.width - label.width);
+      label.paint(canvas, Offset(dx, 12));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RateTicksPainter oldDelegate) => oldDelegate.inset != inset;
 }
 
 Future<void> _showSubtitleSheet(BuildContext context, WidgetRef ref) async {
@@ -921,10 +1351,13 @@ Future<void> _showSubtitleSheet(BuildContext context, WidgetRef ref) async {
   await showHazeGlassSheet<TrackChoice>(
     context,
     title: '字幕',
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
     children: <Widget>[
       HazeSheetRow(
         label: '关闭字幕',
         selected: false,
+        color: Colors.white70,
         onTap: () => Navigator.of(context).pop(),
       ),
       for (final TrackChoice t in tracks)
@@ -951,6 +1384,8 @@ Future<void> _showAudioSheet(BuildContext context, WidgetRef ref) async {
   await showHazeGlassSheet<TrackChoice>(
     context,
     title: '音轨',
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
     children: <Widget>[
       for (final TrackChoice t in tracks)
         HazeSheetRow(
@@ -976,11 +1411,14 @@ Future<void> _showSleepSheet(BuildContext context, PlaybackController controller
   await showHazeGlassSheet<String>(
     context,
     title: '睡眠定时',
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
     children: <Widget>[
       for (final String key in options.keys)
         HazeSheetRow(
           label: key,
           selected: false,
+          color: key == '关闭定时' ? Colors.white70 : null,
           onTap: () => Navigator.of(context).pop(key),
         ),
     ],

@@ -55,3 +55,32 @@ enum DownloadState {
   done,
   failed,
 }
+
+/// 播放循环方式。
+///
+/// 值会按 [name] 写进 SharedPreferences，新增时只能往后追加。
+/// 这里的顺序同时也是播放页那颗按钮的点击循环顺序：
+/// 顺序播放 → 单曲循环 → 列表循环 → 随机播放。
+enum LoopMode {
+  /// 顺序播放：放到队尾就停。
+  off,
+
+  /// 单曲循环：播完从头再放这一条。
+  one,
+
+  /// 列表循环：放到队尾回第一条。
+  all,
+
+  /// 随机播放：每次都抽一个不同于当前的条目。
+  shuffle,
+}
+
+extension LoopModeLabel on LoopMode {
+  /// 带"播放"二字的完整说法，用在菜单副标题这类有地方展开的地方。
+  String get label => switch (this) {
+        LoopMode.off => '顺序播放',
+        LoopMode.one => '单曲循环',
+        LoopMode.all => '列表循环',
+        LoopMode.shuffle => '随机播放',
+      };
+}

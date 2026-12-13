@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -106,6 +107,10 @@ class PlaybackController extends Notifier<PlaybackState>
   final List<StreamSubscription<dynamic>> _subs = <StreamSubscription<dynamic>>[];
   double _rateBeforeBoost = 1.0;
 
+  /// 随机播放用的随机源。放在控制器里而不是每次现造，省得同一毫秒内连续点两次
+  /// 「下一首」抽到同一个下标。
+  final math.Random _random = math.Random();
+
   /// 正在打开新条目。这段时间忽略引擎推来的位置事件，避免上一段的位置串进来。
   bool _opening = false;
 
@@ -120,6 +125,13 @@ class PlaybackController extends Notifier<PlaybackState>
   @override
   PlaybackState build() {
     _engine = ref.watch(engineProvider);
+
+    // **默认倍速只在构建时应用这一次，之后不再按曲重置。**
+    // mpv 的 speed 属性在 loadfile 之间是保留的，所以"这次会话里调好的倍速"会
+    // 自然跟着下一首歌走。反过来，每次 open 都写一遍 settings.defaultRate，就会把
+    // 用户刚拖好的倍速冲掉——"换歌时倍速自己变回 1.0×"就是这么来的。
+    // 想改启动倍速，只能在倍速弹层里确认（那时才回写 settings.defaultRate）。
+    unawaited(_engine.setRate(ref.read(settingsProvider).defaultRate));
 
     _audio = ref.watch(audioHandlerProvider);
     // 把系统来的命令（通知栏、锁屏、耳机线控）接到本控制器上。
@@ -263,7 +275,9 @@ class PlaybackController extends Notifier<PlaybackState>
 
       await _engine.open(target, startAt: startAt, autoPlay: true);
       _opening = false;
-      await _engine.setRate(settings.defaultRate);
+      // 这里**不重设倍速**（原来是 `await _engine.setRate(settings.defaultRate)`）：
+      // mpv 在 loadfile 之间保留 speed，什么都不做就能让倍速跨歌曲保持；
+      // 每次打开都写一次反而会把用户当次调好的倍速冲掉。
 
       // **时长只能往上取，不能覆盖。** open() 期间 mpv 已经把真实时长报上来了，
       // 这里若直接写 entry.duration（未读到标签的文件是 0），会把刚拿到的时长
@@ -272,11 +286,11 @@ class PlaybackController extends Notifier<PlaybackState>
           ? state.duration
           : entry.duration;
       // 位置以续播点为准；引擎随后的真实位置事件会把它校正过来。
+      // rate 同样不动：它是"这次会话的倍速"，不属于单条媒体。
       state = state.copyWith(
         current: entry,
         position: startAt,
         duration: bestDuration,
-        rate: settings.defaultRate,
         playing: true,
         clearError: true,
       );
@@ -370,11 +384,20 @@ class PlaybackController extends Notifier<PlaybackState>
   Future<void> resume() => _engine.play();
 
   Future<void> seek(Duration to) async {
-    final Duration clamped = Duration(
-      milliseconds: to.inMilliseconds.clamp(0, state.duration.inMilliseconds),
-    );
-    state = state.copyWith(position: clamped);
-    await _engine.seek(clamped);
+    // **时长未知时不能夹上界。** 上界取 0 会把每次 seek 都压回 0:00，
+    // 「快退/快进 10 秒」于是完全没反应（流式源、无长度流拿不到时长时就是这样）。
+    // 所以：下界永远夹在 0；上界只在"确实知道时长"时才夹，
+    // 两个来源里取更大的那个——状态里的时长，或条目自带的元数据时长。
+    final Duration entryDuration = state.current?.duration ?? Duration.zero;
+    final Duration known =
+        state.duration > entryDuration ? state.duration : entryDuration;
+    final int lower = to.inMilliseconds < 0 ? 0 : to.inMilliseconds;
+    final int upper = known.inMilliseconds;
+    // 时长未知（upper == 0）就原样交给 mpv，它自己会把位置夹在 [0, 文件长度] 里。
+    final Duration target =
+        Duration(milliseconds: upper > 0 && lower > upper ? upper : lower);
+    state = state.copyWith(position: target);
+    await _engine.seek(target);
     _publishAudio();
     unawaited(flushProgress());
   }
@@ -401,31 +424,101 @@ class PlaybackController extends Notifier<PlaybackState>
   }
 
   Future<void> next() async {
-    if (!state.canNext) return;
-    final MediaEntry entry = state.queue[state.index + 1];
+    final int? target = _nextIndex(_loopMode);
+    if (target == null) return;
+    final MediaEntry entry = state.queue[target];
     _startProgressTimerStop();
-    state = state.copyWith(index: state.index + 1);
+    state = state.copyWith(index: target);
     await _openAndPlay(entry);
   }
 
   Future<void> previous() async {
     // 与 iOS 一致：播放超过 3 秒时，"上一个"先回到开头。
-    if (state.position > const Duration(seconds: 3) || !state.canPrevious) {
+    if (state.position > const Duration(seconds: 3)) {
       await seek(Duration.zero);
       return;
     }
-    final MediaEntry entry = state.queue[state.index - 1];
+    final int? target = _previousIndex(_loopMode);
+    if (target == null) {
+      // 没有上一首可去（队首且没开列表循环/随机、或单曲循环）：回到本曲开头，
+      // 与改动之前的行为一致。
+      await seek(Duration.zero);
+      return;
+    }
+    final MediaEntry entry = state.queue[target];
     _startProgressTimerStop();
-    state = state.copyWith(index: state.index - 1);
+    state = state.copyWith(index: target);
     await _openAndPlay(entry);
   }
 
   Future<void> _onCompleted() async {
     await flushProgress(forceCompleted: true);
     _publishAudio(completed: true);
-    if (state.canNext) {
-      await next();
+    if (_loopMode == LoopMode.one) {
+      // 单曲循环：回到开头重放同一条。走 seek(0) 而不是重新 open——
+      // mpv 是用 keep-open 打开的，播完文件仍在，seek 之后 play 就能重放；
+      // 重新 open 会把续播逻辑再跑一遍，也白白多解析一次文件。
+      await seek(Duration.zero);
+      await _engine.play();
+      return;
     }
+    // 顺序 / 列表循环 / 随机都交给 next()：它按当前模式决定去哪儿。
+    // 顺序播放走到队尾时 next() 返回 null，于是自然停住，不进下一首。
+    await next();
+  }
+
+  // ------------------------------------------------------------ 循环
+
+  /// 当前的播放循环方式。
+  ///
+  /// 从设置里读，而不是塞进 [PlaybackState]：它是用户偏好，与"正在播哪一条"无关，
+  /// 放进状态反而要在设置变化时手动同步一份。
+  LoopMode get _loopMode => ref.read(settingsProvider).loopMode;
+
+  /// [next] 的目标下标；没有可去的地方（队列为空、已到队尾且未开环绕）返回 null。
+  int? _nextIndex(LoopMode mode) {
+    final int length = state.queue.length;
+    if (length == 0) return null;
+    switch (mode) {
+      case LoopMode.off:
+        return state.canNext ? state.index + 1 : null;
+      case LoopMode.one:
+        // 单曲循环下"下一首"不换曲：用户要的是把当前这条再放一遍。
+        return null;
+      case LoopMode.all:
+        return (state.index + 1) % length;
+      case LoopMode.shuffle:
+        return _randomOtherIndex(length);
+    }
+  }
+
+  /// [previous] 的目标下标；语义与 [_nextIndex] 对称。
+  int? _previousIndex(LoopMode mode) {
+    final int length = state.queue.length;
+    if (length == 0) return null;
+    switch (mode) {
+      case LoopMode.off:
+        return state.canPrevious ? state.index - 1 : null;
+      case LoopMode.one:
+        return null;
+      case LoopMode.all:
+        return (state.index - 1 + length) % length;
+      case LoopMode.shuffle:
+        return _randomOtherIndex(length);
+    }
+  }
+
+  /// 抽一个"不同于当前"的下标。
+  ///
+  /// 在 `[0, length - 2]` 里抽，抽到当前下标及之后的一律往后挪一位：
+  /// 这样既不用 while 重试，也不会抽到自己。队列只剩一条时没什么可换，返回 null。
+  int? _randomOtherIndex(int length) {
+    if (length <= 1) return null;
+    final int current = state.index < 0
+        ? 0
+        : (state.index >= length ? length - 1 : state.index);
+    final int pick = _random.nextInt(length - 1);
+    return pick >= current ? pick + 1 : pick;
   }
 
   // ------------------------------------------------------------ 进度
