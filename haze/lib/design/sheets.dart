@@ -39,6 +39,13 @@ class _SheetInk extends InheritedWidget {
 /// [foreground] / [secondaryForeground] 是给"弹层背后是黑画面"的调用方准备的
 /// （播放页传白 / 白 70）。默认值是当前主题的主文字色与次级文字色，
 /// 所以不传也不会改变原先的观感。
+///
+/// [action] 是标题行右侧的动作（「均衡器」右上角的「自定义」就挂在这里）；
+/// 不传时标题仍是原本那一行居中的文字。
+///
+/// [maxHeightFactor] 给弹层加一条"最多占屏幕多高"的上限；不传 = 不加限制，
+/// 与改动之前完全一致（「发现」页那张"加入播放列表"就不传）。「播放列表」传 0.5：
+/// 队列可能有几十条，不封顶的话这张表会一路顶到屏幕上方，把正在播的画面盖住。
 Future<T?> showHazeGlassSheet<T>(
   BuildContext context, {
   required String title,
@@ -46,6 +53,8 @@ Future<T?> showHazeGlassSheet<T>(
   Color? foreground,
   Color? secondaryForeground,
   String? subtitle,
+  Widget? action,
+  double? maxHeightFactor,
 }) {
   return showModalBottomSheet<T>(
     context: context,
@@ -58,50 +67,78 @@ Future<T?> showHazeGlassSheet<T>(
       final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
       final Color titleColor = foreground ?? haze.label;
       final Color secondaryColor = secondaryForeground ?? haze.labelSecondary;
-      return Padding(
-        padding: EdgeInsets.only(bottom: padding.bottom),
-        child: GlassSurface(
-          radius: HazeRadius.xl,
-          blur: 30,
-          margin: const EdgeInsets.all(HazeSpacing.sm),
-          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
-          child: _SheetInk(
-            foreground: titleColor,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
+      // null = 不加高度上限（改动之前就是这个行为，所以「发现」页那张弹层不传）。
+      final double? maxHeight = maxHeightFactor == null
+          ? null
+          : MediaQuery.sizeOf(context).height * maxHeightFactor;
+      Widget sheet = GlassSurface(
+        radius: HazeRadius.xl,
+        blur: 30,
+        margin: const EdgeInsets.all(HazeSpacing.sm),
+        padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
+        child: _SheetInk(
+          foreground: titleColor,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  HazeSpacing.lg,
+                  HazeSpacing.sm,
+                  HazeSpacing.lg,
+                  HazeSpacing.sm,
+                ),
+                // 没有右侧动作时保持原来那一行居中小标题：外面这一层 Column 的
+                // 交叉轴是居中，`Text` 自己撑出的宽度会被居中，与改动之前逐像素一致。
+                child: action == null
+                    ? Text(title, style: type.headline.copyWith(color: titleColor))
+                    : Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: type.headline.copyWith(color: titleColor),
+                            ),
+                          ),
+                          action,
+                        ],
+                      ),
+              ),
+              if (subtitle != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     HazeSpacing.lg,
-                    HazeSpacing.sm,
+                    0,
                     HazeSpacing.lg,
                     HazeSpacing.sm,
                   ),
-                  child: Text(title, style: type.headline.copyWith(color: titleColor)),
-                ),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      HazeSpacing.lg,
-                      0,
-                      HazeSpacing.lg,
-                      HazeSpacing.sm,
-                    ),
-                    child: Text(
-                      subtitle,
-                      textAlign: TextAlign.center,
-                      style: type.footnote.copyWith(color: secondaryColor),
-                    ),
-                  ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(mainAxisSize: MainAxisSize.min, children: children),
+                  child: Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: type.footnote.copyWith(color: secondaryColor),
                   ),
                 ),
-              ],
-            ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: children),
+                ),
+              ),
+            ],
           ),
         ),
+      );
+      // 封顶包在 [GlassSurface] 外面：它只限制弹层本身的高度，里面的 `Flexible`
+      // 与 `SingleChildScrollView` 由此有了真正的上界——内容超出就在弹层里滚，
+      // 而不是把弹层一路顶到屏幕上方。
+      if (maxHeight != null) {
+        sheet = ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: sheet,
+        );
+      }
+      return Padding(
+        padding: EdgeInsets.only(bottom: padding.bottom),
+        child: sheet,
       );
     },
   );

@@ -35,6 +35,10 @@ class HazeIconData {
 /// 来自用户下载的一组图标：源图多为 1024 或 1073 视框、内容自带留白且各不一样。
 /// 归一方式是「按内容框等比缩放进 3..21」，即在 `<g transform>` 里平移+缩放，
 /// **不改动任何路径数据**——图形一个点都没变形，只是换了坐标系。
+///
+/// cast / download / subtitle / timer / favorite / settingsGroup 是用户后来补的一批
+/// （同样是 1024 视框、内容框各不相同），走的是完全相同的归一流程，
+/// 所以它们和上面那组摆在一起时重量感、留白都一致。
 abstract final class HazeIcons {
   static const HazeIconData home = HazeIconData('home');
   static const HazeIconData homeFilled = HazeIconData('homeFilled');
@@ -73,6 +77,12 @@ abstract final class HazeIcons {
   static const HazeIconData seekForward10 = HazeIconData('seekForward10');
   static const HazeIconData speed = HazeIconData('speed');
   static const HazeIconData equalizer = HazeIconData('equalizer');
+  static const HazeIconData cast = HazeIconData('cast');
+  static const HazeIconData download = HazeIconData('download');
+  static const HazeIconData subtitle = HazeIconData('subtitle');
+  static const HazeIconData timer = HazeIconData('timer');
+  static const HazeIconData favorite = HazeIconData('favorite');
+  static const HazeIconData settingsGroup = HazeIconData('settingsGroup');
 }
 
 /// 按语义渲染一个 SVG 图标。

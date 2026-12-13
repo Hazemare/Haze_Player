@@ -4,6 +4,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/enums.dart';
 
+/// 自定义均衡器增益的出厂值：10 段全 0（= 一条平的曲线，什么都不抬）。
+const List<int> _defaultEqualizerCustomGains = <int>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// 自定义均衡器的段数。**与 `player/equalizer.dart` 的 `equalizerBands` 对齐。**
+///
+/// 这里不 import equalizer.dart：player 层已经 import 了 data 层，反过来再依赖一次
+/// 就成环了。10 同时是"存储格式里的格数"，旧值永远按 10 个读，
+/// 真正的对位（补 0、截断、夹到 ±12）发生在 `player/equalizer.dart` 的
+/// `customEqualizerPreset` 里。
+const int _equalizerBandCount = 10;
+
 /// 在 `main()` 里加载完 SharedPreferences 后通过 override 注入，
 /// 这样所有设置都能同步读到，不必给每个页面套一层 FutureBuilder。
 final sharedPreferencesProvider = Provider<SharedPreferences>(
@@ -32,6 +43,7 @@ class AppSettings {
     this.preferredAudioLanguage = 'zh',
     this.subtitleFontScale = 1.0,
     this.equalizerPreset = 'off',
+    this.equalizerCustomGains = _defaultEqualizerCustomGains,
   });
 
   final HazeThemeMode themeMode;
@@ -73,6 +85,15 @@ class AppSettings {
   /// 所以这里不必为取值多设一层校验。
   final String equalizerPreset;
 
+  /// 自定义均衡器的 10 段增益（dB，-12～+12 的整数档）。
+  ///
+  /// 与 [equalizerPreset] 分成两个键：前者记"选了哪一档"，这里记"自己调的那条曲线"。
+  /// 切去别的预设时曲线不能丢，点回「自定义」要能原样回来，所以两者挤不进同一个值。
+  ///
+  /// 落盘格式是逗号分隔的 10 个整数（`settings.equalizerCustomGains`），
+  /// 与 `settings.xxx` 的其他键同一套写法。
+  final List<int> equalizerCustomGains;
+
   ThemeMode get materialThemeMode => switch (themeMode) {
         HazeThemeMode.system => ThemeMode.system,
         HazeThemeMode.light => ThemeMode.light,
@@ -96,6 +117,7 @@ class AppSettings {
     String? preferredAudioLanguage,
     double? subtitleFontScale,
     String? equalizerPreset,
+    List<int>? equalizerCustomGains,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -114,6 +136,7 @@ class AppSettings {
       preferredAudioLanguage: preferredAudioLanguage ?? this.preferredAudioLanguage,
       subtitleFontScale: subtitleFontScale ?? this.subtitleFontScale,
       equalizerPreset: equalizerPreset ?? this.equalizerPreset,
+      equalizerCustomGains: equalizerCustomGains ?? this.equalizerCustomGains,
     );
   }
 }
@@ -132,6 +155,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kGestureSeek = 'settings.gestureSeek';
   static const _kDoubleTapSeek = 'settings.doubleTapSeekSeconds';
   static const _kEqualizer = 'settings.equalizerPreset';
+  static const _kEqualizerCustomGains = 'settings.equalizerCustomGains';
 
   SharedPreferences get _prefs => ref.read(sharedPreferencesProvider);
 
@@ -158,7 +182,23 @@ class SettingsController extends Notifier<AppSettings> {
       gestureSeek: prefs.getBool(_kGestureSeek) ?? true,
       doubleTapSeekSeconds: prefs.getInt(_kDoubleTapSeek) ?? 10,
       equalizerPreset: prefs.getString(_kEqualizer) ?? 'off',
+      equalizerCustomGains:
+          _parseEqualizerCustomGains(prefs.getString(_kEqualizerCustomGains)),
     );
+  }
+
+  /// 解析 `settings.equalizerCustomGains`：逗号分隔的 10 个整数。
+  ///
+  /// **缺项补 0、多项截断、坏值当 0。** 与 `equalizerPresetById` 对未知 id
+  /// 回落到「关」是同一套态度：设置里的一条脏数据不该让播放页打不开，
+  /// 也不能把别的段一起带坏。
+  static List<int> _parseEqualizerCustomGains(String? raw) {
+    final List<String> parts =
+        raw == null || raw.isEmpty ? const <String>[] : raw.split(',');
+    return <int>[
+      for (int i = 0; i < _equalizerBandCount; i++)
+        i < parts.length ? (int.tryParse(parts[i].trim()) ?? 0) : 0,
+    ];
   }
 
   void setThemeMode(HazeThemeMode value) {
@@ -224,6 +264,15 @@ class SettingsController extends Notifier<AppSettings> {
   void setEqualizerPreset(String value) {
     state = state.copyWith(equalizerPreset: value);
     _prefs.setString(_kEqualizer, value);
+  }
+
+  /// 存自定义增益。
+  ///
+  /// **先落盘再挂链**：这次内核若是写不进 `af`，用户调好的曲线也不该跟着丢——
+  /// 换一台设备、换一个内核，它还能原样回来。
+  void setEqualizerCustomGains(List<int> value) {
+    state = state.copyWith(equalizerCustomGains: List<int>.unmodifiable(value));
+    _prefs.setString(_kEqualizerCustomGains, value.join(','));
   }
 }
 

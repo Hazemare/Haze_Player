@@ -525,13 +525,8 @@ class _Controls extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  HazeCircleButton(
-                    icon: HazeIcons.more,
-                    size: 40,
-                    scrim: Colors.white.withValues(alpha: 0.16),
-                    iconColor: Colors.white,
-                    onTap: () => _showMoreSheet(context, ref),
-                  ),
+                  // 顶栏右侧原来那颗「更多」已经删掉：同一个功能只留进度条上方那排里
+                  // 的一个入口（第 4 颗），顶栏只负责返回与标题。
                 ],
               ),
             ),
@@ -802,9 +797,13 @@ class _RoundIcon extends StatelessWidget {
 /// 同一个功能只许有一个入口，所以字幕、睡眠定时、循环都收进「更多」，
 /// 而倍速与播放列表升格成独立按钮。
 ///
-/// 样式统一走"图标 + 下面一行小字"，不再用玻璃胶囊：这一排压在纯黑画面上，
-/// 胶囊的半透明底会在黑底上糊成一团，纯白图标 + 白色小字反而最清楚，
-/// 也正好和传输键那一排的重量感对齐。
+/// **只有图标，没有文字。** 那行小字去掉之后，名字改由 [Semantics] 的 label 承担——
+/// 看得见的字没了，不等于这个按钮没有名字（读屏与长按提示读的都是那个 label）。
+/// 行高不再由小字撑，而是按 44 的热区来定，图标在热区里居中，
+/// 所以这一排和进度条之间仍是一段干净的留白。
+///
+/// 仍然不用玻璃胶囊：这一排压在纯黑画面上，胶囊的半透明底会在黑底上糊成一团，
+/// 纯白图标反而最清楚，也正好和传输键那一排的重量感对齐。
 class _QuickActionRow extends StatelessWidget {
   const _QuickActionRow({
     required this.onRate,
@@ -820,19 +819,28 @@ class _QuickActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 四颗各占四分之一行宽：间距是"均分"算出来的，不是靠 spaceEvenly 撞出来的，
+    // 所以图标中心永远落在 1/8、3/8、5/8、7/8 上，与进度条的整条宽度对齐。
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: <Widget>[
-        _QuickAction(icon: HazeIcons.speed, label: '倍速', onTap: onRate),
-        _QuickAction(icon: HazeIcons.equalizer, label: '均衡器', onTap: onEqualizer),
-        _QuickAction(icon: HazeIcons.playlist, label: '播放列表', onTap: onPlaylist),
-        _QuickAction(icon: HazeIcons.more, label: '更多', onTap: onMore),
+        Expanded(child: _QuickAction(icon: HazeIcons.speed, label: '倍速', onTap: onRate)),
+        Expanded(
+          child: _QuickAction(icon: HazeIcons.equalizer, label: '均衡器', onTap: onEqualizer),
+        ),
+        Expanded(
+          child: _QuickAction(icon: HazeIcons.playlist, label: '播放列表', onTap: onPlaylist),
+        ),
+        Expanded(child: _QuickAction(icon: HazeIcons.more, label: '更多', onTap: onMore)),
       ],
     );
   }
 }
 
-/// 快捷入口里的一颗：上面图标、下面小字。
+/// 快捷入口里的一颗：只有图标。
+///
+/// 图标仍是 22，热区却要独立成立：文字没了之后，再没有别的东西替它兜住手指的范围。
+/// 高度由 [minTapTarget] 钉住（44），宽度来自外层 [Expanded] 给的四分之一行宽
+/// （最窄的手机上也有 70 多），图标在其中居中——上下各留 11，看着不挤，也够按。
 class _QuickAction extends StatelessWidget {
   const _QuickAction({
     required this.icon,
@@ -841,37 +849,28 @@ class _QuickAction extends StatelessWidget {
   });
 
   final HazeIconData icon;
+
+  /// 中文名。**不再画出来**，只交给 [Semantics]：读屏与长按提示靠它。
   final String label;
+
   final VoidCallback onTap;
+
+  /// 最小点击热区（逻辑像素）。
+  static const double minTapTarget = 44;
 
   @override
   Widget build(BuildContext context) {
-    return PressableScale(
-      onTap: onTap,
-      scale: 0.92,
-      child: Padding(
-        // 上下留一点内边距，扩大点击热区：图标本身只有 22 像素高，
-        // 手指按上去会经常点到字与图标之间的缝里。
-        padding: const EdgeInsets.symmetric(
-          horizontal: HazeSpacing.md,
-          vertical: HazeSpacing.xs,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            HazeIcon(icon, size: 22, color: Colors.white),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                height: 1.1,
-                fontWeight: FontWeight.w500,
-                // 黑底上必须显式给白：主题是浅色的，默认文字色是近黑。
-                color: Colors.white,
-              ),
-            ),
-          ],
+    return Semantics(
+      label: label,
+      button: true,
+      child: PressableScale(
+        onTap: onTap,
+        scale: 0.92,
+        child: SizedBox(
+          height: minTapTarget,
+          child: Center(
+            child: HazeIcon(icon, size: 22, color: Colors.white),
+          ),
         ),
       ),
     );
@@ -888,11 +887,11 @@ String _loopShortLabel(LoopMode mode) => switch (mode) {
 
 // ------------------------------------------------------------------ 弹层
 
-/// 右上角那颗「更多」与快捷排里的「更多」共用的弹层。
+/// 进度条上方那排里第 4 颗「更多」打开的弹层。
 ///
 /// 屏幕旋转按钮换成了它：旋转在手机上是系统自己会做的事，而字幕、睡眠定时、
-/// 循环这些入口原先散在底部工具行与顶栏两处。现在顶栏只留一个入口，
-/// 里面按"轨道类 → 怎么播 → 离开时才用"的顺序排列。
+/// 循环这些入口原先散在底部工具行与顶栏两处。顶栏那颗「更多」已经删掉，
+/// 现在这是唯一入口，里面按"轨道类 → 怎么播 → 离开时才用"的顺序排列。
 ///
 /// 弹层里的文字必须显式给白色：浅色主题下 [HazeType] 是近黑色，
 /// 压在黑色画面上等于没写字。
@@ -949,6 +948,10 @@ Future<void> _showMoreSheet(BuildContext context, WidgetRef ref) async {
 }
 
 /// 播放列表：当前队列。点某一条直接跳过去，队列本身不丢。
+///
+/// **只占半屏。** 队列动不动几十条，不封顶的话这张表会一路顶到屏幕上方，
+/// 把正在播的画面整块盖住；封到一半之后，超出部分在弹层里滚，
+/// 勾选（当前项）与"点一条就跳"的行为都由 [HazeSheetRow] 原样保留。
 Future<void> _showQueueSheet(BuildContext context, WidgetRef ref) async {
   final PlaybackState state = ref.read(playbackControllerProvider);
   final List<MediaEntry> queue = state.queue;
@@ -964,6 +967,7 @@ Future<void> _showQueueSheet(BuildContext context, WidgetRef ref) async {
     foreground: Colors.white,
     secondaryForeground: Colors.white70,
     subtitle: '共 ${queue.length} 项 · 正在播放第 ${state.index + 1} 项',
+    maxHeightFactor: 0.5,
     children: <Widget>[
       for (int i = 0; i < queue.length; i++)
         HazeSheetRow(
@@ -1331,32 +1335,109 @@ Future<void> _showSubtitleSheet(BuildContext context, WidgetRef ref) async {
   });
 }
 
-/// 均衡器弹层：预设列表，点一下立刻生效。
+/// 预设表弹层的返回值：表示"去编辑自定义曲线"，不是某个预设 id。
 ///
-/// 只做预设、不做 10 段滑杆：mpv 的 `af` 是"一条滤镜串"，滑块每动一格就得重建
-/// 整条链，而手机扬声器上人也听不出单段的微调——预设把这件事一次做完。
-Future<void> _showEqualizerSheet(BuildContext context, WidgetRef ref) async {
-  final PlayerEngine engine = ref.read(engineProvider);
-  final String current = ref.read(settingsProvider).equalizerPreset;
+/// 预设 id 都是纯字母（off / pop / rock …），不会跟这个值撞上。
+const String _kEqualizerCustomEdit = '__custom_edit__';
 
-  final String? picked = await showHazeGlassSheet<String>(
+/// 均衡器弹层：预设列表，右上角进「自定义」的 10 段编辑器。
+///
+/// 列表里点一项立刻生效。仍然保持"一档预设、一次写入"的节奏：mpv 的 `af` 是
+/// 一条滤镜串，滑块每动一格就得重建整条链（见 [equalizerAfValue]），而手机扬声器
+/// 上人也听不出单段的微调——所以自定义的那 10 段也只在你按下「保存并应用」时
+/// 重建一次。
+///
+/// **编辑器的两条出口都回到这张预设表**（保存 → 勾选落到「自定义」上；
+/// 取消 → 什么都不存），所以"返回"只有一条路：预设表 → 播放页。
+/// 不会出现"存了但没勾上，退出后不知道到底哪一档在生效"。
+Future<void> _showEqualizerSheet(BuildContext context, WidgetRef ref) async {
+  while (true) {
+    // 循环里每一圈都是一次新的 await 之后的续跑，所以在用 context 之前先确认它还在。
+    if (!context.mounted) return;
+    final String? picked = await _showEqualizerPresetSheet(context, ref);
+    if (!context.mounted || picked == null) return;
+    if (picked == _kEqualizerCustomEdit) {
+      await _showEqualizerBandSheet(context, ref);
+      if (!context.mounted) return;
+      // 无论保存还是取消都回到预设表：用户可以立刻改选别的预设，也可以从预设表
+      // 退出。弹层一层只做一件事，比"关掉再点一次均衡器"少一步。
+      continue;
+    }
+    await _applyEqualizerById(context, ref, picked);
+    return;
+  }
+}
+
+/// 预设表本体。返回值是预设 id；[_kEqualizerCustomEdit] 表示"去编辑自定义曲线"。
+Future<String?> _showEqualizerPresetSheet(BuildContext context, WidgetRef ref) {
+  final AppSettings settings = ref.read(settingsProvider);
+  return showHazeGlassSheet<String>(
     context,
     title: '均衡器',
     foreground: Colors.white,
     secondaryForeground: Colors.white70,
     subtitle: '点一下立即生效',
+    action: _SheetAction(
+      label: equalizerCustomLabel,
+      color: Colors.white,
+      // 标题行这颗是"去编辑"，与下面列表里的「自定义」不是同一件事：
+      // 那颗是"选它"——把已经存下来的曲线重新挂上。
+      onTap: () => Navigator.of(context).pop(_kEqualizerCustomEdit),
+    ),
     children: <Widget>[
       for (final EqualizerPreset preset in equalizerPresets)
         HazeSheetRow(
           label: preset.label,
-          selected: preset.id == current,
+          selected: preset.id == settings.equalizerPreset,
           onTap: () => Navigator.of(context).pop(preset.id),
         ),
+      // 「自定义」排在最后：它跟上面那几个不是一类——增益存在设置里，随时能改。
+      HazeSheetRow(
+        label: equalizerCustomLabel,
+        selected: settings.equalizerPreset == equalizerCustomId,
+        onTap: () => Navigator.of(context).pop(equalizerCustomId),
+      ),
     ],
   );
-  if (picked == null || !context.mounted) return;
+}
 
-  final EqualizerPreset preset = equalizerPresetById(picked);
+/// 自定义曲线：10 段增益编辑器。保存返回 10 个整数，取消返回 null。
+///
+/// **拖动过程中一个字节都不写播放器。** 每动一格就重建整条 `af` 链既没必要
+/// （手机扬声器听不出单段微调），也会让滤镜链在拖动时反复重建；真正挂链只有
+/// 「保存并应用」这一下。
+Future<void> _showEqualizerBandSheet(BuildContext context, WidgetRef ref) async {
+  final List<int> saved = ref.read(settingsProvider).equalizerCustomGains;
+  final List<int>? gains = await showHazeGlassSheet<List<int>>(
+    context,
+    title: '自定义均衡器',
+    foreground: Colors.white,
+    secondaryForeground: Colors.white70,
+    subtitle: '-12 dB ～ +12 dB，每档 1 dB',
+    children: <Widget>[_EqualizerBandPanel(initial: saved)],
+  );
+  if (gains == null || !context.mounted) return;
+  // 先落盘再挂链：这次内核就算写不进 `af`，用户调好的曲线也不该跟着丢。
+  ref.read(settingsProvider.notifier).setEqualizerCustomGains(gains);
+  await _applyEqualizer(context, ref, customEqualizerPreset(gains));
+}
+
+/// 挂上设置里记着的那一档（`custom` 会按设置里的曲线现场拼出来）。
+Future<void> _applyEqualizerById(BuildContext context, WidgetRef ref, String id) async {
+  final List<int> customGains = ref.read(settingsProvider).equalizerCustomGains;
+  await _applyEqualizer(context, ref, equalizerPresetFor(id, customGains: customGains));
+}
+
+/// 把一档均衡器真正挂到 mpv 上，成功之后才写回设置。
+///
+/// **预设与自定义共用这一条。** 写 `af`、回读校验、失败提示、写回设置这四步
+/// 各写一遍早晚会漏一份，而漏掉的那份会表现成"看着开了却听不出变化"，最难查。
+Future<void> _applyEqualizer(
+  BuildContext context,
+  WidgetRef ref,
+  EqualizerPreset preset,
+) async {
+  final PlayerEngine engine = ref.read(engineProvider);
   final bool applied = await applyEqualizerPreset(engine.player, preset);
   if (!applied) {
     // 内核不给写 `af`（或拿不到 NativePlayer）时只提示一句，别崩、也别假装成功：
@@ -1371,6 +1452,136 @@ Future<void> _showEqualizerSheet(BuildContext context, WidgetRef ref) async {
   // 只有真生效了才记住。否则换文件时又会去挂一次注定失败的滤镜，
   // 而那条路径只会打一行日志、界面毫无反馈——存下来等于留了个哑雷。
   ref.read(settingsProvider.notifier).setEqualizerPreset(preset.id);
+}
+
+/// 10 段增益本体：每段一行「频率 · 滑杆 · 当前增益」，底下一个「保存并应用」。
+///
+/// 用横排而不是 10 根竖滑杆：竖滑杆得把 [Slider] 转 90°（`RotatedBox`），
+/// 手势方向、热区、数值文字全要跟着转一遍，出问题时很难判断是哪一层拧的；
+/// 10 行横滑杆在弹层里本来就能滚，代价只是"往下滑一下"。
+class _EqualizerBandPanel extends StatefulWidget {
+  const _EqualizerBandPanel({required this.initial});
+
+  final List<int> initial;
+
+  @override
+  State<_EqualizerBandPanel> createState() => _EqualizerBandPanelState();
+}
+
+class _EqualizerBandPanelState extends State<_EqualizerBandPanel> {
+  /// 存整数档而不是 double：滑杆本来就是一档 1 dB，整数不会攒出 -3.0000000000000004。
+  late final List<int> _gains = <int>[
+    for (int i = 0; i < equalizerBands.length; i++)
+      clampEqualizerGain(i < widget.initial.length ? widget.initial[i] : 0),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        HazeSpacing.lg,
+        0,
+        HazeSpacing.lg,
+        HazeSpacing.sm,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (int i = 0; i < equalizerBands.length; i++)
+            _EqualizerBandRow(
+              label: equalizerBandLabel(equalizerBands[i]),
+              gain: _gains[i],
+              onChanged: (int value) => setState(() => _gains[i] = value),
+            ),
+          const SizedBox(height: HazeSpacing.md),
+          Row(
+            children: <Widget>[
+              // 「取消」与「保存并应用」并排：前者什么都不存（曲线回到上一次保存的），
+              // 后者才落盘 + 挂链。没有"恢复预设"那一档——预设表就在上一层，
+              // 想要预设直接在那里选，编辑器里只负责"这条自定义曲线"。
+              _SheetAction(
+                label: '取消',
+                color: Colors.white70,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+              const Spacer(),
+              _SheetAction(
+                label: '保存并应用',
+                color: Colors.black,
+                filled: true,
+                onTap: () => Navigator.of(context).pop(List<int>.of(_gains)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 编辑器里的一段：左边频率、中间滑杆、右边实时增益。
+class _EqualizerBandRow extends StatelessWidget {
+  const _EqualizerBandRow({
+    required this.label,
+    required this.gain,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int gain;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final HazeType type = HazeType.of(context);
+    // 正数补个 +：一排数字竖着对齐之后，"+3" 与 "-3" 一眼能看出是抬还是压。
+    final String readout = gain > 0 ? '+$gain dB' : '$gain dB';
+    return Row(
+      children: <Widget>[
+        SizedBox(
+          width: 46,
+          child: Text(
+            label,
+            textAlign: TextAlign.right,
+            style: type.caption.copyWith(color: Colors.white70),
+          ),
+        ),
+        Expanded(
+          child: SliderTheme(
+            // 滑杆颜色必须显式给白。主题是浅色的（`sliderTheme` 取的是 `haze.label`），
+            // 跟着主题走会在黑色弹层上画出近黑的轨道，等于看不见。
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              activeTrackColor: Colors.white,
+              inactiveTrackColor: Colors.white24,
+              thumbColor: Colors.white,
+              overlayColor: Colors.white24,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+            ),
+            child: Slider(
+              value: gain.toDouble(),
+              min: equalizerMinGainDb.toDouble(),
+              max: equalizerMaxGainDb.toDouble(),
+              // 24 格 = -12…+12 每档 1 dB。不设 divisions 的话滑杆是连续的，
+              // 拖出来的值还得自己取整，滑块会跟着跳。
+              divisions: equalizerMaxGainDb - equalizerMinGainDb,
+              onChanged: (double value) => onChanged(value.round()),
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 56,
+          child: Text(
+            readout,
+            textAlign: TextAlign.right,
+            // numeric 自带等宽数字：拖到 +10 与 -10 时这一列不会左右抖。
+            style: type.numeric.copyWith(color: Colors.white),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 Future<void> _showSleepSheet(BuildContext context, PlaybackController controller) async {
