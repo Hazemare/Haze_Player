@@ -74,7 +74,13 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
   }
 
   void _play(MediaEntry entry, List<MediaEntry> queue) {
-    openPlayer(context, entry, queue);
+    // 队列给**整个资料库**，而不是「继续播放」里的那几条。
+    // 卡片本身只是入口：从这里进来之后要能一直往下放，否则循环模式形同虚设，
+    // 队列只剩一两条时"下一首"永远是灰的。
+    final List<MediaEntry> full = entry.kind.name == 'audio'
+        ? (ref.read(musicLibraryProvider).asData?.value ?? const <MediaEntry>[])
+        : (ref.read(videoLibraryProvider).asData?.value ?? const <MediaEntry>[]);
+    openPlayer(context, entry, full.isEmpty ? queue : full);
   }
 
   @override
