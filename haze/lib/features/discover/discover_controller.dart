@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../data/repo/discover_repo.dart';
+import '../../domain/enums.dart';
 
 /// 「发现」的整体阶段。UI 只按这个枚举分叉，不自己拼状态。
 enum DiscoverPhase {
@@ -95,7 +96,8 @@ class DiscoverController extends Notifier<DiscoverState> {
       state = state.copyWith(
         audioGranted: audio.isGranted,
         videoGranted: video.isGranted,
-        permanentlyDenied: audio.isPermanentlyDenied || video.isPermanentlyDenied,
+        permanentlyDenied:
+            audio.isPermanentlyDenied || video.isPermanentlyDenied,
         phase: anyGranted ? DiscoverPhase.ready : DiscoverPhase.idle,
       );
       if (anyGranted) {
@@ -110,8 +112,10 @@ class DiscoverController extends Notifier<DiscoverState> {
   Future<void> requestPermissions() async {
     state = state.copyWith(phase: DiscoverPhase.requesting, clearError: true);
     try {
-      final Map<Permission, PermissionStatus> result =
-          await <Permission>[Permission.audio, Permission.videos].request();
+      final Map<Permission, PermissionStatus> result = await <Permission>[
+        Permission.audio,
+        Permission.videos,
+      ].request();
       final PermissionStatus audio =
           result[Permission.audio] ?? await Permission.audio.status;
       final PermissionStatus video =
@@ -120,7 +124,8 @@ class DiscoverController extends Notifier<DiscoverState> {
       state = state.copyWith(
         audioGranted: audio.isGranted,
         videoGranted: video.isGranted,
-        permanentlyDenied: audio.isPermanentlyDenied || video.isPermanentlyDenied,
+        permanentlyDenied:
+            audio.isPermanentlyDenied || video.isPermanentlyDenied,
         phase: anyGranted ? DiscoverPhase.ready : DiscoverPhase.denied,
       );
       if (anyGranted) {
@@ -135,7 +140,16 @@ class DiscoverController extends Notifier<DiscoverState> {
   Future<void> scan() async {
     state = state.copyWith(phase: DiscoverPhase.scanning, clearError: true);
     try {
-      final SyncResult result = await ref.read(discoverRepositoryProvider).sync();
+      // 只同步已授权的类型：未授权类型查询返回空集，参与缺失判定会把
+      // 该类型全部条目误标 missing。
+      final SyncResult result = await ref
+          .read(discoverRepositoryProvider)
+          .sync(
+            grantedKinds: <MediaKind>{
+              if (state.audioGranted) MediaKind.audio,
+              if (state.videoGranted) MediaKind.video,
+            },
+          );
       state = state.copyWith(
         phase: DiscoverPhase.ready,
         itemCount: result.total,

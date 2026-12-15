@@ -38,6 +38,20 @@ class TrackChoice {
 /// 把 mpv 的原始轨道信息翻译成 UI 能直接用的 [TrackChoice]。
 /// 播放队列、进度落库、睡眠定时这些业务逻辑都在 [PlaybackController] 里，
 /// 这样换内核时不必重写业务。
+/// 打开代次计数：每次 open 递增，异步续播校正靠它判断自己是否已过期。
+///
+/// 抽成独立小类是为了能在主机单测里验证代次逻辑——[PlayerEngine] 本体
+/// 持有 media_kit 原生 Player，主机测试里构造不了。
+class OpenGeneration {
+  int _current = 0;
+
+  /// 开始一次新的 open，返回这次的代次号。
+  int next() => ++_current;
+
+  /// [generation] 是否仍是最近一次 open（期间没切过歌）。
+  bool isCurrent(int generation) => generation == _current;
+}
+
 class PlayerEngine {
   PlayerEngine() {
     _player = Player();
@@ -65,6 +79,11 @@ class PlayerEngine {
   /// 否则会把用户刚拖到的位置拽回续播点。
   bool _manualSeeked = false;
 
+  /// open 代次。续播校正轮询最长 12 秒，期间切歌后旧轮询必须收手，
+  /// 否则会拿旧歌的续播点去 seek 新歌。[_manualSeeked] 在每次 open
+  /// 时重置，挡不住旧轮询，所以靠代次区分。
+  final OpenGeneration _generation = OpenGeneration();
+
   Player get player => _player;
 
   Stream<bool> get playingStream => _player.stream.playing;
@@ -82,11 +101,18 @@ class PlayerEngine {
   double get rate => _player.state.rate;
   bool get buffering => _player.state.buffering;
 
-  Future<void> open(PlayableTarget target, {Duration startAt = Duration.zero, bool autoPlay = true}) async {
+  Future<void> open(
+    PlayableTarget target, {
+    Duration startAt = Duration.zero,
+    bool autoPlay = true,
+  }) async {
+    final int generation = _generation.next();
     _releaseFd();
     _openFd = target.releaseFd;
     _manualSeeked = false;
-    debugPrint('[engine] open uri=${target.uri} fd=${target.releaseFd} startAt=$startAt');
+    debugPrint(
+      '[engine] open uri=${target.uri} fd=${target.releaseFd} startAt=$startAt',
+    );
     // 续播位置交给 mpv 自己的 `start` 属性：media_kit 在 playlist-pos 变化时写入它，
     // mpv 会在解复用器准备好之后应用，比"打开后立刻 seek"可靠得多。
     await _player.open(
@@ -97,7 +123,7 @@ class PlayerEngine {
       '[engine] open 返回 · duration=${_player.state.duration} playing=${_player.state.playing}',
     );
     if (startAt > Duration.zero) {
-      unawaited(_ensureSeeked(startAt));
+      unawaited(_ensureSeeked(startAt, generation));
     }
   }
 
@@ -108,11 +134,16 @@ class PlayerEngine {
   /// 之后才知道它到底落到了哪。上一版在第 200 毫秒就判定"命中"并返回了。
   ///
   /// **也不能阻塞 `open()`**：状态更新会被拖后，进度条先闪一下 0:00。
-  Future<void> _ensureSeeked(Duration target) async {
+  Future<void> _ensureSeeked(Duration target, int generation) async {
     const Duration tolerance = Duration(seconds: 10);
     final Stopwatch wait = Stopwatch()..start();
     while (wait.elapsed < const Duration(seconds: 12)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
+      // 期间切了歌：这轮校正属于上一首，立刻收手，别把新歌拽到旧续播点。
+      if (!_generation.isCurrent(generation)) {
+        debugPrint('[engine] 已切歌，放弃上一首的续播校正');
+        return;
+      }
       if (_manualSeeked) {
         debugPrint('[engine] 用户已手动定位，放弃续播校正');
         return;
@@ -150,11 +181,13 @@ class PlayerEngine {
     _manualSeeked = true;
     return _player.seek(to);
   }
+
   Future<void> setRate(double rate) => _player.setRate(rate);
   Future<void> setVolume(double volume) => _player.setVolume(volume);
 
   /// 外挂字幕。传入可被 mpv 打开的文件路径或 URL。
-  Future<void> addSubtitle(String uri) => _player.setSubtitleTrack(SubtitleTrack.uri(uri));
+  Future<void> addSubtitle(String uri) =>
+      _player.setSubtitleTrack(SubtitleTrack.uri(uri));
 
   Future<void> selectAudioTrack(String id) async {
     final AudioTrack? track = _findAudioTrack(id);
@@ -166,7 +199,8 @@ class PlayerEngine {
     if (track != null) await _player.setSubtitleTrack(track);
   }
 
-  Future<void> disableSubtitle() => _player.setSubtitleTrack(SubtitleTrack.no());
+  Future<void> disableSubtitle() =>
+      _player.setSubtitleTrack(SubtitleTrack.no());
 
   AudioTrack? _findAudioTrack(String id) {
     for (final AudioTrack t in _player.state.tracks.audio) {
@@ -211,8 +245,11 @@ class PlayerEngine {
   static String _labelFor(int index, String? title, String? language) {
     final String name = (title != null && title.trim().isNotEmpty)
         ? title.trim()
-        : (language != null && language.trim().isNotEmpty ? language.trim() : '轨道 ${index + 1}');
-    final String? lang = (language != null && language.trim().isNotEmpty && name != language)
+        : (language != null && language.trim().isNotEmpty
+              ? language.trim()
+              : '轨道 ${index + 1}');
+    final String? lang =
+        (language != null && language.trim().isNotEmpty && name != language)
         ? language.trim()
         : null;
     return lang == null ? name : '$name · $lang';
