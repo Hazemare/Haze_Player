@@ -33,11 +33,14 @@
     <application
         android:label="Haze"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round">
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -50,6 +53,38 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- 「打开方式」：文件管理器/其他应用把音视频文件交给 Haze 播放。
+                 content 与 file 两种 scheme 都要：新系统多为 content，
+                 旧文件管理器与部分 ROM 仍发 file。 -->
+            <intent-filter android:label="用 Haze 播放">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="audio/*"/>
+                <data android:mimeType="video/*"/>
+                <!-- 常见但不在 audio/video 大类下的容器兜底 -->
+                <data android:mimeType="application/ogg"/>
+                <data android:mimeType="application/x-matroska"/>
+            </intent-filter>
+            <!-- 部分文件管理器把 mkv/flac 等报成 octet-stream，只能按扩展名兜底。
+                 pathPattern 的匹配规则很原始（.* 贪婪且只认字面后缀），
+                 这里只列最常见的几个，避免出现在所有文件的打开方式里。 -->
+            <intent-filter android:label="用 Haze 播放">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:host="*"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:pathPattern=".*\\.mkv"/>
+                <data android:pathPattern=".*\\.flac"/>
+                <data android:pathPattern=".*\\.ape"/>
+                <data android:pathPattern=".*\\.rmvb"/>
+                <data android:pathPattern=".*\\.ts"/>
             </intent-filter>
         </activity>
         <meta-data

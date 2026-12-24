@@ -16,3 +16,9 @@ haze/tool/fonts-src/
 
 # 真机验证时的截图，不进版本库
 haze/.verify/
+
+# Rust 核心构建产物（tool/build_rust_android.sh 生成）
+haze/android/app/src/main/jniLibs/
+
+# Gradle 构建产物
+haze/android/build/

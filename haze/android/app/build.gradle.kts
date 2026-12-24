@@ -38,7 +38,11 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // 必须为 true：media_kit 的 NativeLibrary.path 在 nativeLibraryDir
+            // 里按文件路径找 libmpv.so。useLegacyPackaging=false 会让
+            // extractNativeLibs=false，.so 只留在 APK 里不解压，真机上
+            // 抛 "Cannot find libmpv.so" 导致播放引擎初始化失败。
+            useLegacyPackaging = true
         }
     }
 }

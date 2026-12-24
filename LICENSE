@@ -1,0 +1,19 @@
+Haze — 许可说明
+
+应用自身代码的许可尚未由作者选定。在选定之前，除下述已声明
+部分外，本仓库代码保留所有权利（All rights reserved），
+不授予复制、修改或分发许可。
+
+已声明部分：
+
+- rust/crates/ 下的 Rust crate 已在 Cargo.toml 中声明为
+  "MIT OR Apache-2.0" 双许可，按其声明执行。
+- haze/third_party/media_kit_libs_android_video/ 为上游
+  media_kit 组件的 vendoring 副本，按其目录内 LICENSE
+  （MIT）执行；其中自编 libmpv.so 的许可见下。
+- 第三方组件（自编 libmpv/FFmpeg 等 native 库、Dart/Flutter
+  依赖、Rust 依赖）不属于本项目代码，各按其自身许可执行，
+  声明与义务见 THIRD_PARTY_NOTICES.md。LGPL 文本见
+  licenses/LGPL-3.0.txt 与 licenses/LGPL-2.1.txt。
+
+作者选定应用许可后，本文件将被相应许可全文替换。
