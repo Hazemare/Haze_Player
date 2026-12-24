@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Haze Rust 版应用图标源图：在现有图标（Flutter 标志式几何图形）基础上
+     右下角融入 Rust 橙色 R 徽章。栅格化脚本：haze/tool/generate_rust_icon.py
+     （与本 SVG 相同几何坐标，超采样渲染各密度 PNG）。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- 主体：三段蓝色几何图形（沿用现有图标设计） -->
+  <polygon points="190,490 630,50 890,50 450,490" fill="#54C5F8"/>
+  <polygon points="630,530 890,530 650,770 410,770" fill="#29B6F6"/>
+  <polygon points="410,770 650,530 650,770" fill="#039BE5"/>
+  <polygon points="410,770 650,770 890,970 650,970" fill="#01579B"/>
+  <!-- R 徽章：Rust 橙 #CE422B 圆 + 白色粗体 R，白描边与主体分隔 -->
+  <circle cx="790" cy="790" r="199" fill="#FFFFFF"/>
+  <circle cx="790" cy="790" r="185" fill="#CE422B"/>
+  <text x="790" y="790" font-family="DejaVu Sans, sans-serif" font-weight="bold"
+        font-size="287" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">R</text>
+</svg>
