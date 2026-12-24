@@ -1,0 +1,11 @@
+[package]
+name = "haze-scanner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+haze-core = { path = "../haze-core" }
+
+lofty = "0.26"

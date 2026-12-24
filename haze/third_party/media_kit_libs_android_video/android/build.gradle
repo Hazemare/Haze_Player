@@ -1,0 +1,25 @@
+group 'com.alexmercerind.media_kit_libs_android_video'
+version '1.0'
+
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:8.13.0' }
+}
+rootProject.allprojects { repositories { google(); mavenCentral() } }
+apply plugin: 'com.android.library'
+android {
+    if (project.android.hasProperty("namespace")) {
+        namespace 'com.alexmercerind.media_kit_libs_android_video'
+    }
+    compileSdkVersion 36
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    defaultConfig { minSdkVersion 16 }
+    dependencies {
+        // Haze 自编 libmpv (FFmpeg 7.1.1 / mpv 0.40.0, 含频谱滤镜)
+        // 构建说明见仓库 docs/LIBMPV-BUILD.md
+        implementation fileTree(dir: "libs", include: "*.jar")
+    }
+}

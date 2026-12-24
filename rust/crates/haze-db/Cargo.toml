@@ -1,0 +1,10 @@
+[package]
+name = "haze-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+haze-core = { path = "../haze-core" }
+rusqlite = { version = "0.44", features = ["bundled"] }

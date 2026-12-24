@@ -1,0 +1,16 @@
+[package]
+name = "haze-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+haze-core = { path = "../haze-core" }
+haze-gateway = { path = "../haze-gateway" }
+haze-scanner = { path = "../haze-scanner" }
+haze-db = { path = "../haze-db" }
