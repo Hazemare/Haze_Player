@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 /// Haze 的语义色板，挂在 [Theme] 上，深浅两套共用同一组语义名。
 ///
-/// 取色参照 iOS 深色/浅色的系统语义色（label / secondaryLabel / tertiaryLabel
-/// / separator / systemBackground ...），这样毛玻璃叠上去之后的层次感是对的。
+/// Material 3 / Material You 风格：所有语义色都从 [ColorScheme] 的
+/// surface 色阶派生（surface → containerLow → container → containerHighest），
+/// 层次靠色阶而不是阴影、模糊或描边。动态取色可用时 scheme 来自系统壁纸，
+/// 取不到时用谷歌蓝种子色生成，见 HazeTheme。
 @immutable
 class HazeColors extends ThemeExtension<HazeColors> {
   const HazeColors({
@@ -43,37 +45,34 @@ class HazeColors extends ThemeExtension<HazeColors> {
 
   final bool isDark;
 
-  static HazeColors dark() => const HazeColors(
-        background: Color(0xFF000000),
-        surface: Color(0xFF1C1C1E),
-        surfaceElevated: Color(0xFF2C2C2E),
-        surfaceTertiary: Color(0xFF3A3A3C),
-        separator: Color(0x1FFFFFFF),
-        label: Color(0xFFFFFFFF),
-        labelSecondary: Color(0x99EBEBF5),
-        labelTertiary: Color(0x4DEBEBF5),
-        accent: Color(0xFFFA2D48),
-        destructive: Color(0xFFFF453A),
-        glassTint: Color(0xFF1C1C1E),
-        glassBorder: Color(0x24FFFFFF),
-        isDark: true,
-      );
+  /// 谷歌蓝种子色：动态取色不可用时的回退。
+  static const Color seed = Color(0xFF0B57D0);
 
-  static HazeColors light() => const HazeColors(
-        background: Color(0xFFF2F2F7),
-        surface: Color(0xFFFFFFFF),
-        surfaceElevated: Color(0xFFFFFFFF),
-        surfaceTertiary: Color(0xFFE5E5EA),
-        separator: Color(0x1F000000),
-        label: Color(0xFF000000),
-        labelSecondary: Color(0x993C3C43),
-        labelTertiary: Color(0x4D3C3C43),
-        accent: Color(0xFFE8213E),
-        destructive: Color(0xFFFF3B30),
-        glassTint: Color(0xFFFFFFFF),
-        glassBorder: Color(0x33FFFFFF),
-        isDark: false,
-      );
+  static HazeColors dark([Color seedColor = seed]) =>
+      HazeColors.fromScheme(ColorScheme.fromSeed(seedColor: seedColor, brightness: Brightness.dark));
+
+  static HazeColors light([Color seedColor = seed]) =>
+      HazeColors.fromScheme(ColorScheme.fromSeed(seedColor: seedColor, brightness: Brightness.light));
+
+  /// 从 Material 3 [ColorScheme] 派生全部语义色。
+  factory HazeColors.fromScheme(ColorScheme scheme) {
+    final bool dark = scheme.brightness == Brightness.dark;
+    return HazeColors(
+      background: scheme.surface,
+      surface: scheme.surfaceContainerLow,
+      surfaceElevated: scheme.surfaceContainer,
+      surfaceTertiary: scheme.surfaceContainerHighest,
+      separator: scheme.outlineVariant,
+      label: scheme.onSurface,
+      labelSecondary: scheme.onSurfaceVariant,
+      labelTertiary: scheme.outline,
+      accent: scheme.primary,
+      destructive: scheme.error,
+      glassTint: scheme.surfaceContainer,
+      glassBorder: scheme.outlineVariant,
+      isDark: dark,
+    );
+  }
 
   /// 当前主题下的语义色；不在 Haze 主题里时退化为深色。
   static HazeColors of(BuildContext context) {
@@ -147,12 +146,17 @@ abstract final class HazeSpacing {
   static const double xxxl = 48;
 }
 
-/// 圆角阶梯。
+/// 圆角阶梯（Material 3 shape 体系：extraSmall 4 / small 8 / medium 12 /
+/// large 16 / extraLarge 28，按钮与指示器用 pill）。
+/// [card] 20 是卡片专用档（M3 Expressive 的大圆角卡面），
+/// [cover] 14 是封面位专用档；令牌出处见仓库根 DESIGN.md。
 abstract final class HazeRadius {
-  static const double xs = 6;
-  static const double sm = 10;
-  static const double md = 14;
-  static const double lg = 20;
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double cover = 14;
+  static const double lg = 16;
+  static const double card = 20;
   static const double xl = 28;
   static const double pill = 999;
 }
@@ -162,4 +166,17 @@ abstract final class HazeDuration {
   static const Duration fast = Duration(milliseconds: 150);
   static const Duration base = Duration(milliseconds: 250);
   static const Duration slow = Duration(milliseconds: 400);
+}
+
+/// 动效曲线（Material 标准缓动）。交互过渡只用这三条，
+/// 不用 ease-in、不做闲置循环动画。
+abstract final class HazeMotion {
+  /// 标准：进出同屏的元素。
+  static const Curve standard = Curves.easeOutCubic;
+
+  /// 强调减速：新元素入场（弹层、卡片展开）。
+  static const Curve emphasizedDecelerate = Cubic(0.05, 0.7, 0.1, 1);
+
+  /// 强调加速：元素离场。
+  static const Curve emphasizedAccelerate = Cubic(0.3, 0, 0.8, 0.15);
 }

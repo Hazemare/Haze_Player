@@ -1,31 +1,32 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/db/database.dart';
 import '../../data/db/db_provider.dart';
 import '../../data/models/media_entry.dart';
+import '../../data/repo/favorites_repo.dart';
 import '../../data/repo/playlist_repo.dart';
+import '../../design/artwork.dart';
 import '../../design/components.dart';
-import '../../design/glass.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/layout.dart';
 import '../../source/local/metadata_backfill.dart';
-import '../browse/browse_page.dart';
 import '../browse/import_controller.dart';
-import '../library_music/music_library_page.dart';
+import '../library/library_page.dart';
 import '../player/player_page.dart';
 import '../playlists/playlists_page.dart';
-import '../settings/settings_page.dart';
+import '../search/search_page.dart';
 
-/// 首页：继续播放 / 我的收藏 / 播放列表 三张卡片，外加资料库入口。
-///
-/// 左上角是汉堡按钮，点下去图标过渡成左箭头、抽屉从左侧滑出。
-/// 抽屉挂在首页自己的 Scaffold 上（而不是外壳那个），这样切到搜索 Tab 时
-/// 它天然不存在，不用额外维护开关状态。
+/// 首页（2026-12-24 全面重构，旧抽屉布局作废）：
+/// 页头 + 搜索胶囊 → 继续播放主卡 → 快捷入口四宫格 →
+/// 我的收藏（纵向行）→ 播放列表（横滑卡）。
+/// 首页只做「接着放 + 快速到达」，内容管理全在资料库。
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
@@ -33,13 +34,7 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderStateMixin {
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  late final AnimationController _menuController = AnimationController(
-    vsync: this,
-    duration: HazeDuration.base,
-  );
-
+class _HomePageState extends ConsumerState<HomePage> {
   @override
   void initState() {
     super.initState();
@@ -57,22 +52,6 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
     });
   }
 
-  @override
-  void dispose() {
-    _menuController.dispose();
-    super.dispose();
-  }
-
-  void _toggleDrawer() {
-    final ScaffoldState? scaffold = _scaffoldKey.currentState;
-    if (scaffold == null) return;
-    if (scaffold.isDrawerOpen) {
-      scaffold.closeDrawer();
-    } else {
-      scaffold.openDrawer();
-    }
-  }
-
   void _play(MediaEntry entry, List<MediaEntry> queue) {
     // 队列给**整个资料库**，而不是「继续播放」里的那几条。
     // 卡片本身只是入口：从这里进来之后要能一直往下放，否则循环模式形同虚设，
@@ -83,278 +62,281 @@ class _HomePageState extends ConsumerState<HomePage> with SingleTickerProviderSt
     openPlayer(context, entry, full.isEmpty ? queue : full);
   }
 
+  static String _greeting() {
+    final int hour = DateTime.now().hour;
+    if (hour < 6) return '夜深了';
+    if (hour < 12) return '早上好';
+    if (hour < 14) return '中午好';
+    if (hour < 18) return '下午好';
+    return '晚上好';
+  }
+
+  /// 快捷入口：切到资料库 Tab 并指定分段。
+  void _goLibrary(int segment) {
+    ref.read(librarySegmentProvider.notifier).select(segment);
+    StatefulNavigationShell.of(context).goBranch(1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
-    final type = HazeType.of(context);
+    final double margin = HazeLayout.pageMargin(MediaQuery.sizeOf(context).width);
     final List<MediaEntry> continueList =
         ref.watch(continueWatchingProvider).asData?.value ?? const <MediaEntry>[];
-    final List<Playlist> lists =
-        ref.watch(playlistsProvider).asData?.value ?? const <Playlist>[];
+    final List<Playlist> lists = ref.watch(playlistsProvider).asData?.value ?? const <Playlist>[];
+    final List<MediaEntry> favorites =
+        ref.watch(favoritesProvider).asData?.value ?? const <MediaEntry>[];
+    final int songCount = ref.watch(musicLibraryProvider).asData?.value.length ?? 0;
+    final int videoCount = ref.watch(videoLibraryProvider).asData?.value.length ?? 0;
 
-    return Stack(
-      children: <Widget>[
-        Scaffold(
-          key: _scaffoldKey,
-          backgroundColor: haze.background,
-          drawer: const _HazeDrawer(),
-      onDrawerChanged: (bool open) {
-        if (open) {
-          _menuController.forward();
-        } else {
-          _menuController.reverse();
-        }
-      },
+    return Scaffold(
+      backgroundColor: haze.background,
       body: SafeArea(
         bottom: false,
-        child: CustomScrollView(
-          slivers: <Widget>[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(HazeSpacing.lg, HazeSpacing.sm, HazeSpacing.lg, 0),
-                // 固定 40 高，和下面那个浮层汉堡按钮的 40×40 共用同一条水平中轴，
-                // 否则标题会跟着字号高度飘，图标看着就"偏了半个字"。
-                child: SizedBox(
-                  height: 40,
+        child: HazeContentWidth(
+          child: CustomScrollView(
+            slivers: <Widget>[
+              SliverToBoxAdapter(
+                child: HazePageHeader(
+                  eyebrow: 'HAZE PLAYER',
+                  title: _greeting(),
+                  subtitle: '接着上次的进度，或从资料库开始',
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: HazeSearchPill(
+                  onTap: () =>
+                      Navigator.of(context)
+                          .push(MaterialPageRoute<void>(builder: (_) => const SearchPage())),
+                ),
+              ),
+
+              // 继续播放：第一条升为主卡，其余横滑。
+              if (continueList.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(margin, HazeSpacing.sm, margin, 0),
+                    child: _ContinueHero(
+                      entry: continueList.first,
+                      onTap: () => _play(continueList.first, continueList),
+                    ),
+                  ),
+                ),
+                if (continueList.length > 1)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 168,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.fromLTRB(margin, HazeSpacing.lg, margin, 0),
+                        itemCount: continueList.length - 1,
+                        separatorBuilder: (BuildContext c, int i) =>
+                            const SizedBox(width: HazeSpacing.lg),
+                        itemBuilder: (BuildContext context, int index) {
+                          final MediaEntry e = continueList[index + 1];
+                          return _ContinueCard(entry: e, onTap: () => _play(e, continueList));
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+
+              // 快捷入口四宫格 → 资料库对应分段。
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(margin, HazeSpacing.xl, margin, 0),
                   child: Row(
                     children: <Widget>[
-                      // 汉堡按钮被提到 Stack 顶层（见 build 末尾），
-                      // 这里只留等宽占位，保证标题位置不跳。
-                      const SizedBox(width: 40),
-                      const SizedBox(width: HazeSpacing.sm),
                       Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text('Haze', style: type.title2),
+                        child: _QuickTile(
+                          icon: HazeIcons.musicLibrary,
+                          label: '音乐',
+                          detail: songCount == 0 ? '暂无歌曲' : '$songCount 首',
+                          onTap: () => _goLibrary(0),
+                        ),
+                      ),
+                      const SizedBox(width: HazeSpacing.md),
+                      Expanded(
+                        child: _QuickTile(
+                          icon: HazeIcons.videoLibrary,
+                          label: '视频',
+                          detail: videoCount == 0 ? '暂无视频' : '$videoCount 个',
+                          onTap: () => _goLibrary(1),
+                        ),
+                      ),
+                      const SizedBox(width: HazeSpacing.md),
+                      Expanded(
+                        child: _QuickTile(
+                          icon: HazeIcons.folderOpen,
+                          label: '文件夹',
+                          detail: '来源管理',
+                          onTap: () => _goLibrary(2),
+                        ),
+                      ),
+                      const SizedBox(width: HazeSpacing.md),
+                      Expanded(
+                        child: _QuickTile(
+                          icon: HazeIcons.playlist,
+                          label: '播放列表',
+                          detail: lists.isEmpty ? '新建一个' : '${lists.length} 个',
+                          onTap: () => _goLibrary(3),
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-            ),
 
-            // 继续播放
-            _Section(
-              title: '继续播放',
-              trailing: continueList.isEmpty
-                  ? null
-                  : Text('${continueList.length}', style: type.caption),
-              child: continueList.isEmpty
-                  ? const _Hint(text: '还没有看过一半的内容')
-                  : SizedBox(
-                      height: 132,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.lg),
-                        itemCount: continueList.length,
-                        separatorBuilder: (BuildContext c, int i) =>
-                            const SizedBox(width: HazeSpacing.md),
-                        itemBuilder: (BuildContext context, int index) {
-                          final MediaEntry e = continueList[index];
-                          return _ContinueCard(
-                            entry: e,
-                            onTap: () => _play(e, continueList),
-                          );
-                        },
-                      ),
-                    ),
-            ),
+              // 我的收藏：纵向行，最多 5 条，更多去资料库/搜索。
+              SliverToBoxAdapter(
+                child: HazeSectionHeader(
+                  text: '我的收藏',
+                  trailing: favorites.isEmpty
+                      ? null
+                      : Text('${favorites.length}', style: HazeType.of(context).caption),
+                ),
+              ),
+              if (favorites.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: margin),
+                    child: const _Hint(text: '播放时在「更多」里点「收藏」，会出现在这里'),
+                  ),
+                )
+              else
+                SliverList.builder(
+                  itemCount: favorites.take(5).length,
+                  itemBuilder: (BuildContext context, int index) {
+                    final MediaEntry e = favorites[index];
+                    return _FavoriteRow(entry: e, onTap: () => _play(e, favorites));
+                  },
+                ),
 
-            // 我的收藏
-            _Section(
-              title: '我的收藏',
-              child: const _Hint(text: '长按任意条目可加入收藏（待接入）'),
-            ),
-
-            // 播放列表
-            _Section(
-              title: '播放列表',
-              padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.lg),
-              child: Column(
-                children: <Widget>[
-                  for (final Playlist p in lists.take(4))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: HazeSpacing.sm),
-                      child: PressableScale(
+              // 播放列表：横滑卡 + 管理入口。
+              SliverToBoxAdapter(
+                child: HazeSectionHeader(
+                  text: '播放列表',
+                  trailing: TextButton(onPressed: () => _goLibrary(3), child: const Text('全部')),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 120,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.symmetric(horizontal: margin),
+                    itemCount: lists.length + 1,
+                    separatorBuilder: (BuildContext c, int i) =>
+                        const SizedBox(width: HazeSpacing.md),
+                    itemBuilder: (BuildContext context, int index) {
+                      if (index == lists.length) {
+                        return _PlaylistCard(
+                          name: '新建播放列表',
+                          detail: '点按创建',
+                          icon: HazeIcons.plus,
+                          accent: true,
+                          onTap: () => PlaylistsPage.createPlaylist(context, ref),
+                        );
+                      }
+                      final Playlist playlist = lists[index];
+                      return _PlaylistCard(
+                        name: playlist.name,
+                        detail: formatRelative(playlist.updatedAt),
+                        icon: HazeIcons.playlist,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => PlaylistDetailPage(playlist: p),
+                            builder: (_) => PlaylistDetailPage(playlist: playlist),
                           ),
                         ),
-                        child: GlassSurface(
-                          radius: HazeRadius.md,
-                          blur: 18,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: HazeSpacing.md,
-                            vertical: HazeSpacing.md,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              HazeIcon(HazeIcons.playlist, size: 20, color: haze.accent),
-                              const SizedBox(width: HazeSpacing.md),
-                              Expanded(
-                                child: Text(
-                                  p.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: type.body.copyWith(fontSize: 15),
-                                ),
-                              ),
-                              HazeIcon(HazeIcons.chevronRight,
-                                  size: 18, color: haze.labelTertiary),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  PressableScale(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => const PlaylistsPage()),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: HazeSpacing.sm),
-                      child: Row(
-                        children: <Widget>[
-                          HazeIcon(HazeIcons.plus, size: 18, color: haze.accent),
-                          const SizedBox(width: HazeSpacing.sm),
-                          Text(
-                            '管理全部播放列表',
-                            style: type.subheadline.copyWith(color: haze.accent),
-                          ),
-                        ],
-                      ),
-                    ),
+                      );
+                    },
                   ),
-                ],
+                ),
               ),
-            ),
+              const SliverToBoxAdapter(child: SizedBox(height: HazeSpacing.xxxl)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-            // 资料库入口：专辑/歌曲与播放列表的完整视图
-            _Section(
-              title: '资料库',
-              padding: const EdgeInsets.fromLTRB(HazeSpacing.lg, 0, HazeSpacing.lg, 0),
+/// 继续播放主卡：大封面位 + 标题 + 进度 + 继续按钮。
+class _ContinueHero extends StatelessWidget {
+  const _ContinueHero({required this.entry, required this.onTap});
+
+  final MediaEntry entry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = HazeType.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return PressableScale(
+      onTap: onTap,
+      scale: 0.98,
+      child: Container(
+        padding: const EdgeInsets.all(HazeSpacing.lg),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          borderRadius: BorderRadius.circular(HazeRadius.card),
+        ),
+        child: Row(
+          children: <Widget>[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(HazeRadius.cover),
+              child: SizedBox(width: 88, height: 88, child: ArtworkPlaceholder(seed: entry.title)),
+            ),
+            const SizedBox(width: HazeSpacing.lg),
+            Expanded(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  HazeSecondaryButton(
-                    label: '音乐库',
-                    icon: HazeIcons.musicLibrary,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => const MusicLibraryPage()),
+                  Text(
+                    '继续播放',
+                    style: type.caption2.copyWith(
+                      color: scheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
                     ),
                   ),
-                  const SizedBox(height: HazeSpacing.md),
-                  HazeSecondaryButton(
-                    label: '浏览文件夹',
-                    icon: HazeIcons.folderOpen,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => const BrowsePage()),
-                    ),
+                  const SizedBox(height: HazeSpacing.xs),
+                  Text(
+                    entry.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.headline.copyWith(color: scheme.onPrimaryContainer),
+                  ),
+                  const SizedBox(height: HazeSpacing.sm),
+                  LinearProgressIndicator(
+                    value: entry.progressRatio,
+                    minHeight: 4,
+                    borderRadius: BorderRadius.circular(HazeRadius.pill),
+                    backgroundColor: scheme.onPrimaryContainer.withValues(alpha: 0.18),
+                    valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
+                  ),
+                  const SizedBox(height: HazeSpacing.sm),
+                  Text(
+                    entry.duration > Duration.zero
+                        ? '剩余 ${formatDuration(entry.remaining)}'
+                        : '已播放 ${formatDuration(entry.position)}',
+                    style: type.caption.copyWith(color: scheme.onPrimaryContainer),
                   ),
                 ],
               ),
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: 120)),
+            const SizedBox(width: HazeSpacing.md),
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
+              child: HazeIcon(HazeIcons.play, size: 28, color: scheme.onPrimary),
+            ),
           ],
         ),
       ),
-        ),
-        // 汉堡按钮画在 Stack 最上层：抽屉弹出时它仍在面板之上，不会被盖住。
-        //
-        // 位置要让**图标的左边缘**落在 16 的内容边距上，而不是让 40 的点击区
-        // 落在那里——否则图标会整体右移 8，跟下面的小标题错开一截，看着别扭。
-        // 40×40 的点击区配 24 的图标，最小的边距是 8。
-        Positioned(
-          left: HazeSpacing.lg - (40 - 24) / 2,
-          top: MediaQuery.viewPaddingOf(context).top + HazeSpacing.sm,
-          child: PressableScale(
-            onTap: _toggleDrawer,
-            scale: 0.9,
-            child: SizedBox(
-              width: 40,
-              height: 40,
-              child: Center(
-                child: HazeMenuMorph(
-                  progress: _menuController,
-                  size: 24,
-                  color: haze.label,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Section extends StatelessWidget {
-  const _Section({
-    required this.title,
-    required this.child,
-    this.trailing,
-    this.padding = const EdgeInsets.symmetric(horizontal: HazeSpacing.lg),
-  });
-
-  final String title;
-  final Widget child;
-  final Widget? trailing;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    final haze = HazeColors.of(context);
-    final type = HazeType.of(context);
-    return SliverToBoxAdapter(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              HazeSpacing.lg,
-              HazeSpacing.xl,
-              HazeSpacing.lg,
-              HazeSpacing.md,
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    title,
-                    style: type.title3.copyWith(fontSize: 19, color: haze.label),
-                  ),
-                ),
-                ?trailing,
-              ],
-            ),
-          ),
-          Padding(padding: padding, child: child),
-        ],
-      ),
-    );
-  }
-}
-
-class _Hint extends StatelessWidget {
-  const _Hint({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final haze = HazeColors.of(context);
-    final type = HazeType.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: HazeSpacing.lg,
-        vertical: HazeSpacing.lg,
-      ),
-      decoration: BoxDecoration(
-        color: haze.isDark ? haze.surface.withValues(alpha: 0.55) : haze.surface,
-        borderRadius: BorderRadius.circular(HazeRadius.md),
-      ),
-      child: Text(text, style: type.footnote.copyWith(color: haze.labelTertiary)),
     );
   }
 }
@@ -372,39 +354,25 @@ class _ContinueCard extends StatelessWidget {
     return PressableScale(
       onTap: onTap,
       child: SizedBox(
-        width: 208,
+        width: 200,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(HazeRadius.sm),
+                borderRadius: BorderRadius.circular(HazeRadius.lg),
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: <Color>[haze.surfaceTertiary, haze.surface],
-                        ),
-                      ),
-                      child: HazeIcon(
-                        entry.kind.name == 'audio'
-                            ? HazeIcons.musicNote
-                            : HazeIcons.film,
-                        size: 22,
-                        color: haze.labelTertiary,
-                      ),
-                    ),
+                    ArtworkPlaceholder(seed: entry.title),
                     Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
+                      left: HazeSpacing.md,
+                      right: HazeSpacing.md,
+                      bottom: HazeSpacing.md,
                       child: LinearProgressIndicator(
                         value: entry.progressRatio,
-                        minHeight: 3,
+                        minHeight: 4,
+                        borderRadius: BorderRadius.circular(HazeRadius.pill),
                         backgroundColor: Colors.black26,
                         valueColor: AlwaysStoppedAnimation<Color>(haze.accent),
                       ),
@@ -418,14 +386,9 @@ class _ContinueCard extends StatelessWidget {
               entry.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: type.subheadline.copyWith(color: haze.label, fontWeight: FontWeight.w600),
+              style: type.callout.copyWith(color: haze.label, fontWeight: FontWeight.w600),
             ),
             Text(
-              // 用 remaining + formatDuration，不要用 formatRemaining——
-              // 后者自带负号（播放器里表示"-12:34"倒计时），配上"剩余"会变成"剩余 -0:00"。
-              //
-              // 总时长未知时（没读到标签的裸 MP3）不能显示"剩余 0:00"，
-              // 那看起来像"已经播完了"，可它明明还在列表里等人点开。
               entry.duration > Duration.zero
                   ? '剩余 ${formatDuration(entry.remaining)}'
                   : '已播放 ${formatDuration(entry.position)}',
@@ -438,72 +401,53 @@ class _ContinueCard extends StatelessWidget {
   }
 }
 
-/// 左侧滑出的抽屉。
-class _HazeDrawer extends StatelessWidget {
-  const _HazeDrawer();
+class _QuickTile extends StatelessWidget {
+  const _QuickTile({
+    required this.icon,
+    required this.label,
+    required this.detail,
+    required this.onTap,
+  });
+
+  final HazeIconData icon;
+  final String label;
+  final String detail;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
     final type = HazeType.of(context);
-    final EdgeInsets padding = MediaQuery.viewPaddingOf(context);
-
-    // 抽屉的开合进度由 Scaffold.onDrawerChanged 驱动汉堡图标的形变。
-    return Drawer(
-      backgroundColor: haze.isDark ? const Color(0xFF141416) : haze.surface,
-      width: MediaQuery.sizeOf(context).width * 0.84,
-      child: SafeArea(
+    final scheme = Theme.of(context).colorScheme;
+    return PressableScale(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.md, vertical: HazeSpacing.lg),
+        decoration: BoxDecoration(
+          color: haze.surface,
+          borderRadius: BorderRadius.circular(HazeRadius.card),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                HazeSpacing.xl,
-                64,
-                HazeSpacing.xl,
-                HazeSpacing.xl,
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(HazeRadius.cover),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text('Haze', style: type.largeTitle.copyWith(fontSize: 28)),
-                  Text('全格式音视频播放器', style: type.caption),
-                ],
-              ),
+              child: HazeIcon(icon, size: 22, color: scheme.onSecondaryContainer),
             ),
-            _DrawerItem(
-              icon: HazeIcons.settings,
-              label: '设置',
-              onTap: () {
-                Navigator.of(context).pop();
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
-                );
-              },
+            const SizedBox(height: HazeSpacing.md),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.subheadline.copyWith(fontWeight: FontWeight.w600),
             ),
-            _DrawerItem(
-              icon: HazeIcons.info,
-              label: '关于',
-              onTap: () {
-                Navigator.of(context).pop();
-                showAboutDialog(
-                  context: context,
-                  applicationName: 'Haze',
-                  applicationVersion: '0.1.0',
-                  applicationLegalese: '播放内核 libmpv / FFmpeg',
-                );
-              },
-            ),
-            const Spacer(),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                HazeSpacing.xl,
-                0,
-                HazeSpacing.xl,
-                HazeSpacing.xl + padding.bottom,
-              ),
-              child: Text('build 2026-12-05', style: type.caption2),
-            ),
+            Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: type.caption),
           ],
         ),
       ),
@@ -511,32 +455,140 @@ class _HazeDrawer extends StatelessWidget {
   }
 }
 
-class _DrawerItem extends StatelessWidget {
-  const _DrawerItem({required this.icon, required this.label, required this.onTap});
+class _FavoriteRow extends StatelessWidget {
+  const _FavoriteRow({required this.entry, required this.onTap});
 
-  final HazeIconData icon;
-  final String label;
+  final MediaEntry entry;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
     final type = HazeType.of(context);
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: HazeSpacing.xl,
-          vertical: HazeSpacing.lg,
+    final double margin = HazeLayout.pageMargin(MediaQuery.sizeOf(context).width);
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: margin),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(HazeRadius.lg),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 64),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: HazeSpacing.sm,
+                vertical: HazeSpacing.sm,
+              ),
+              child: Row(
+                children: <Widget>[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(HazeRadius.cover),
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: ArtworkPlaceholder(seed: entry.title),
+                    ),
+                  ),
+                  const SizedBox(width: HazeSpacing.lg),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          entry.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.body.copyWith(fontWeight: FontWeight.w500),
+                        ),
+                        Text(
+                          entry.artistName.isEmpty
+                              ? (entry.kind.name == 'audio' ? '音频' : '视频')
+                              : entry.artistName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.subheadline.copyWith(color: haze.labelSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  HazeIcon(HazeIcons.favorite, size: 20, color: haze.accent),
+                ],
+              ),
+            ),
+          ),
         ),
-        child: Row(
+      ),
+    );
+  }
+}
+
+class _PlaylistCard extends StatelessWidget {
+  const _PlaylistCard({
+    required this.name,
+    required this.detail,
+    required this.icon,
+    required this.onTap,
+    this.accent = false,
+  });
+
+  final String name;
+  final String detail;
+  final HazeIconData icon;
+  final VoidCallback onTap;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final haze = HazeColors.of(context);
+    final type = HazeType.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return PressableScale(
+      onTap: onTap,
+      child: Container(
+        width: 160,
+        padding: const EdgeInsets.all(HazeSpacing.lg),
+        decoration: BoxDecoration(
+          color: accent ? scheme.secondaryContainer : haze.surface,
+          borderRadius: BorderRadius.circular(HazeRadius.card),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            HazeIcon(icon, size: 20, color: haze.labelSecondary),
-            const SizedBox(width: HazeSpacing.md),
-            Text(label, style: type.callout),
+            HazeIcon(icon, size: 26, color: accent ? scheme.onSecondaryContainer : haze.accent),
+            const Spacer(),
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.subheadline.copyWith(fontWeight: FontWeight.w600),
+            ),
+            Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: type.caption),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _Hint extends StatelessWidget {
+  const _Hint({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final haze = HazeColors.of(context);
+    final type = HazeType.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.lg, vertical: HazeSpacing.lg),
+      decoration: BoxDecoration(
+        color: haze.isDark ? haze.surface.withValues(alpha: 0.55) : haze.surface,
+        borderRadius: BorderRadius.circular(HazeRadius.card),
+      ),
+      child: Text(text, style: type.subheadline.copyWith(color: haze.labelSecondary)),
     );
   }
 }

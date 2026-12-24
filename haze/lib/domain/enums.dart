@@ -84,3 +84,52 @@ extension LoopModeLabel on LoopMode {
         LoopMode.shuffle => '随机播放',
       };
 }
+
+/// 播放页波浪动效样式。
+///
+/// 值会按 [name] 写进 SharedPreferences，新增时只能往后追加。
+/// [classic] 是原有封面占位样式（默认），其余为律动波浪样式。
+enum WaveStyle {
+  /// 现有样式：渐变 + 柔光 + 音符 + 静态波形条。
+  classic,
+
+  /// 流动波浪线：多层正弦叠加的填充波浪。
+  flowing,
+
+  /// 均衡器柱状：居中镜像的律动柱条。
+  bars,
+
+  /// 圆形波纹：环形频谱柱 + 扩散波纹。
+  ring,
+
+  /// 孤独星球：圆形封面如星球，多层轨道环与轨道小点公转，封面呼吸缩放。
+  planet,
+
+  /// 迷幻水波：封面边缘有机 blob 形变，轮廓随律动流动，柔光晕染。
+  blob,
+
+  /// 琉璃光波：同心光环唱片纹理，虹彩光泽扫过，颜色适配封面/动态取色。
+  glazed,
+}
+
+extension WaveStyleLabel on WaveStyle {
+  String get label => switch (this) {
+        WaveStyle.classic => '经典',
+        WaveStyle.flowing => '流动波浪',
+        WaveStyle.bars => '均衡器柱',
+        WaveStyle.ring => '圆形波纹',
+        WaveStyle.planet => '孤独星球',
+        WaveStyle.blob => '迷幻水波',
+        WaveStyle.glazed => '琉璃光波',
+      };
+
+  String get description => switch (this) {
+        WaveStyle.classic => '现有封面占位样式',
+        WaveStyle.flowing => '多层波浪随律动起伏',
+        WaveStyle.bars => '柱条随律动跳动',
+        WaveStyle.ring => '环形柱条与波纹扩散',
+        WaveStyle.planet => '轨道环绕，封面如星球呼吸',
+        WaveStyle.blob => '水滴轮廓随律动流动变形',
+        WaveStyle.glazed => '同心光环虹彩扫过',
+      };
+}

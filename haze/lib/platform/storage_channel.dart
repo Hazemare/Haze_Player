@@ -166,4 +166,83 @@ abstract final class StorageChannel {
     );
     return name ?? '已选目录';
   }
+
+  // ---------------------------------------------------------------- 文件操作
+  // 重命名/删除/标签写回都需要目录树的可写授权。旧版本导入时只申请了
+  // 只读授权，这类树 [treeHasWriteAccess] 为 false，界面要引导用户
+  // 重新授权同一文件夹（pickDirectory 现在同时申请读写）。
+
+  /// 该目录树当前是否有持久化的可写授权。
+  static Future<bool> treeHasWriteAccess(String treeUri) async {
+    final bool? ok = await _channel.invokeMethod<bool>(
+      'treeHasWriteAccess',
+      <String, Object?>{'treeUri': treeUri},
+    );
+    return ok ?? false;
+  }
+
+  /// 文档能力标志（DocumentsContract.Document.COLUMN_FLAGS 原值），
+  /// 查不到返回 0。SUPPORTS_WRITE=2、SUPPORTS_DELETE=4、SUPPORTS_RENAME=64。
+  static Future<int> documentFlags({
+    required String treeUri,
+    required String documentId,
+  }) async {
+    final int? flags = await _channel.invokeMethod<int>(
+      'documentFlags',
+      <String, Object?>{'treeUri': treeUri, 'documentId': documentId},
+    );
+    return flags ?? 0;
+  }
+
+  /// 重命名文档，返回新的 documentId（外部存储提供方的 docId 含路径，
+  /// 重命名后会变；拿不到新 id 时返回入参）。失败抛 PlatformException。
+  static Future<String> renameDocument({
+    required String treeUri,
+    required String documentId,
+    required String newName,
+  }) async {
+    final String? newId = await _channel.invokeMethod<String>(
+      'renameDocument',
+      <String, Object?>{
+        'treeUri': treeUri,
+        'documentId': documentId,
+        'newName': newName,
+      },
+    );
+    return (newId == null || newId.isEmpty) ? documentId : newId;
+  }
+
+  /// 删除文档。返回是否真的删掉；权限不足抛 PlatformException。
+  static Future<bool> deleteDocument({
+    required String treeUri,
+    required String documentId,
+  }) async {
+    final bool? ok = await _channel.invokeMethod<bool>(
+      'deleteDocument',
+      <String, Object?>{'treeUri': treeUri, 'documentId': documentId},
+    );
+    return ok ?? false;
+  }
+
+  /// 整体覆写文档字节（标签写回用，模式 "wt" 截断后写入）。
+  static Future<void> writeDocumentBytes({
+    required String treeUri,
+    required String documentId,
+    required Uint8List bytes,
+  }) async {
+    await _channel.invokeMethod<void>('writeDocumentBytes', <String, Object?>{
+      'treeUri': treeUri,
+      'documentId': documentId,
+      'bytes': bytes,
+    });
+  }
+
+  /// SSDP 发现期间持有 Wi-Fi 组播锁（部分机型不开锁收不到组播应答）。
+  static Future<void> acquireMulticastLock() async {
+    await _channel.invokeMethod<void>('acquireMulticastLock');
+  }
+
+  static Future<void> releaseMulticastLock() async {
+    await _channel.invokeMethod<void>('releaseMulticastLock');
+  }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,39 +8,68 @@ import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/app.dart';
+import 'app/bootstrap.dart';
+import 'core/rust_core.dart';
 import 'data/prefs/settings.dart';
 import 'player/haze_audio_handler.dart';
 
-Future<void> main() async {
+/// 黑屏修复：main 里不再 await 任何初始化。
+/// 立即 runApp 可见启动页，全部初始化移首帧后、逐项超时降级——
+/// 任一子系统（媒体服务/libmpv/Rust/偏好）挂起或失败，
+/// 用户看到的都是启动页/错误页/降级后的主界面，不再是黑屏。
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = hazeErrorWidget;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    bootLog('FlutterError: ${details.exception}');
+    FlutterError.presentError(details);
+  };
+  bootLog('main 进入，runApp 启动页');
+  runApp(const HazeBootstrap(initializer: _bootstrap));
+}
 
-  // 必须在任何播放相关调用之前完成，否则 Player() 构造会直接抛异常。
-  MediaKit.ensureInitialized();
+Future<Widget> _bootstrap() async {
+  // MediaKit 同步初始化：失败只降级（播放不可用），不挡界面。
+  await runBootStep('MediaKit', MediaKit.ensureInitialized,
+      timeout: const Duration(seconds: 10));
 
-  // 只设定沉浸式边缘布局；图标明暗交给各页面的 AnnotatedRegion 决定。
-  // 早期在这里全局写死 `SystemUiOverlayStyle.light`（白图标），浅色页面
-  // 上状态栏就变成白字压白底——真机截图里几乎看不见。
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await runBootStep(
+    'SystemChrome',
+    () => SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
+    timeout: const Duration(seconds: 2),
+  );
 
-  final HazeAudioHandler? audioHandler = await _initAudioSession();
-  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  // 媒体会话：无超时 await 是黑屏头号嫌疑（HyperOS 前台服务
+  // 绑定回调不回来时 runApp 永远等不到）。5 秒超时降级为无通知层。
+  HazeAudioHandler? audioHandler;
+  await runBootStep('AudioService', () async {
+    audioHandler = await _initAudioSession();
+  });
 
-  runApp(
-    ProviderScope(
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        audioHandlerProvider.overrideWithValue(audioHandler),
-      ],
-      child: const HazeApp(),
-    ),
+  // SharedPreferences 是设置地基：失败/超时抛给启动页显示错误+重试，
+  // 不静默用假数据（设置写不进去比报错更难查）。
+  bootLog('SharedPreferences 开始');
+  final SharedPreferences prefs = await SharedPreferences.getInstance()
+      .timeout(const Duration(seconds: 5));
+  bootLog('SharedPreferences 完成');
+
+  // Rust 预初始化不等待：后台完成，期间决策回退 Dart 实现。
+  unawaited(() async {
+    await runBootStep('RustCore', RustCore.ensureInitialized,
+        timeout: const Duration(seconds: 10));
+  }());
+
+  return ProviderScope(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      audioHandlerProvider.overrideWithValue(audioHandler),
+    ],
+    child: const HazeApp(),
   );
 }
 
 /// 起媒体会话（前台 Service + MediaSession + 常驻通知）。
-///
-/// **失败必须可降级。** 这层挂在系统前台服务上，厂商 ROM 对它的策略各不相同，
-/// 起不来时用户仍然要能听歌——所以返回 null 就让通知层整个缺席，
-/// 播放、进度、续播一律不受影响。
+/// 失败/超时返回 null，通知层缺席，播放不受影响。
 Future<HazeAudioHandler?> _initAudioSession() async {
   try {
     return await AudioService.init(
@@ -46,7 +77,6 @@ Future<HazeAudioHandler?> _initAudioSession() async {
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.hazemare.pureplayer.playback',
         androidNotificationChannelName: '播放控制',
-        // 播放中常驻、暂停后允许划掉：和主流播放器一致。
         androidNotificationOngoing: true,
         androidStopForegroundOnPause: true,
         androidNotificationClickStartsActivity: true,

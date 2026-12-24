@@ -27,7 +27,8 @@ class HazeIconData {
 /// 全量图标表。
 ///
 /// 统一规格：24×24 视框、几何留白 3～21。
-/// 手绘的那批是 1.7 描边、圆端点圆连接；填充型的几个（play / pause / 前后切歌，
+/// 自绘的那批按 Material Symbols 风格重绘：2 描边、圆端点圆连接、
+/// 光学边界 3～21，选中态填充/未选中描边；填充型的几个（play / pause / 前后切歌，
 /// 以及下面从用户自备图里归一过来的一组）只把描边改成填充，端点仍是圆的，
 /// 这样细线与实块混排时重量感是连续的。
 ///
@@ -56,6 +57,7 @@ abstract final class HazeIcons {
   static const HazeIconData skipNext = HazeIconData('skipNext');
   static const HazeIconData rotateArrow = HazeIconData('rotateArrow');
   static const HazeIconData musicNote = HazeIconData('musicNote');
+  static const HazeIconData artworkNote = HazeIconData('artworkNote');
   static const HazeIconData film = HazeIconData('film');
   static const HazeIconData folder = HazeIconData('folder');
   static const HazeIconData folderOpen = HazeIconData('folderOpen');
@@ -83,6 +85,10 @@ abstract final class HazeIcons {
   static const HazeIconData timer = HazeIconData('timer');
   static const HazeIconData favorite = HazeIconData('favorite');
   static const HazeIconData settingsGroup = HazeIconData('settingsGroup');
+  // 播放页新入口自绘图标（歌词 / 画中画 / 章节），同 24 栅格规格。
+  static const HazeIconData lyrics = HazeIconData('lyrics');
+  static const HazeIconData pip = HazeIconData('pip');
+  static const HazeIconData chapter = HazeIconData('chapter');
 }
 
 /// 按语义渲染一个 SVG 图标。

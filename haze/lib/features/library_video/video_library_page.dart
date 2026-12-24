@@ -7,11 +7,16 @@ import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/layout.dart';
 import '../browse/import_controller.dart';
+import '../entry/entry_actions.dart';
 import '../player/player_page.dart';
 
 class VideoLibraryPage extends ConsumerWidget {
-  const VideoLibraryPage({super.key});
+  const VideoLibraryPage({super.key, this.embedded = false});
+
+  /// 嵌在资料库分段里时不带 Scaffold 与大标题。
+  final bool embedded;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -20,76 +25,72 @@ class VideoLibraryPage extends ConsumerWidget {
     final ImportState importState = ref.watch(importControllerProvider);
     final List<MediaEntry> items = videos.asData?.value ?? const <MediaEntry>[];
 
-    return Scaffold(
-      backgroundColor: haze.background,
-      body: SafeArea(
-        bottom: false,
-        child: CustomScrollView(
-          slivers: <Widget>[
-            SliverToBoxAdapter(
-              child: HazeLargeTitle(
-                title: '视频',
-                subtitle: items.isEmpty ? null : '${items.length} 个视频',
-                actions: <Widget>[
-                  HazeCircleButton(
-                    icon: HazeIcons.plus,
-                    onTap: () => pickFolderAndImport(context, ref),
-                  ),
-                ],
+    final Widget scroll = CustomScrollView(
+      slivers: <Widget>[
+        if (!embedded)
+          SliverToBoxAdapter(
+            child: HazeLargeTitle(
+              title: '视频',
+              subtitle: items.isEmpty ? null : '${items.length} 个视频',
+              actions: <Widget>[
+                HazeCircleButton(
+                  icon: HazeIcons.plus,
+                  onTap: () => pickFolderAndImport(context, ref),
+                ),
+              ],
+            ),
+          ),
+        if (importState.running) SliverToBoxAdapter(child: _ImportBanner(state: importState)),
+        if (videos.isLoading && items.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          )
+        else if (items.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: HazeEmptyState(
+              icon: HazeIcons.videoLibrary,
+              title: '还没有视频',
+              description: '选择一个文件夹，Haze 会自动识别里面的视频与音频并收进库里。',
+              action: HazePrimaryButton(
+                label: '扫描文件夹',
+                icon: HazeIcons.plus,
+                onTap: () => pickFolderAndImport(context, ref),
               ),
             ),
-            if (importState.running)
-              SliverToBoxAdapter(child: _ImportBanner(state: importState)),
-            if (videos.isLoading && items.isEmpty)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              )
-            else if (items.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: HazeEmptyState(
-                  icon: HazeIcons.videoLibrary,
-                  title: '还没有视频',
-                  description: '选择一个文件夹，Haze 会自动识别里面的视频与音频并收进库里。',
-                  action: HazePrimaryButton(
-                    label: '扫描文件夹',
-                    icon: HazeIcons.plus,
-                    onTap: () => pickFolderAndImport(context, ref),
-                  ),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(
-                  HazeSpacing.lg,
-                  HazeSpacing.xs,
-                  HazeSpacing.lg,
-                  HazeSpacing.xxxl,
-                ),
-                sliver: SliverGrid(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: HazeSpacing.lg,
-                    crossAxisSpacing: HazeSpacing.md,
-                    childAspectRatio: 0.78,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (BuildContext context, int index) {
-                      final MediaEntry entry = items[index];
-                      return _VideoCard(
-                        entry: entry,
-                        // 统一走 openPlayer（rootNavigator），否则视频只占外壳 body。
-                        onTap: () => openPlayer(context, entry, items),
-                      );
-                    },
-                    childCount: items.length,
-                  ),
-                ),
+          )
+        else
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              HazeLayout.pageMargin(MediaQuery.sizeOf(context).width),
+              HazeSpacing.xs,
+              HazeLayout.pageMargin(MediaQuery.sizeOf(context).width),
+              HazeSpacing.xxxl,
+            ),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: HazeLayout.gridColumns(MediaQuery.sizeOf(context).width),
+                mainAxisSpacing: HazeSpacing.xl,
+                crossAxisSpacing: HazeSpacing.lg,
+                childAspectRatio: 0.80,
               ),
-          ],
-        ),
-      ),
+              delegate: SliverChildBuilderDelegate((BuildContext context, int index) {
+                final MediaEntry entry = items[index];
+                return _VideoCard(
+                  entry: entry,
+                  // 统一走 openPlayer（rootNavigator），否则视频只占外壳 body。
+                  onTap: () => openPlayer(context, entry, items),
+                );
+              }, childCount: items.length),
+            ),
+          ),
+      ],
+    );
+    if (embedded) return scroll;
+    return Scaffold(
+      backgroundColor: haze.background,
+      body: SafeArea(bottom: false, child: HazeContentWidth(child: scroll)),
     );
   }
 }
@@ -109,15 +110,11 @@ class _ImportBanner extends StatelessWidget {
         padding: const EdgeInsets.all(HazeSpacing.md),
         decoration: BoxDecoration(
           color: haze.surface,
-          borderRadius: BorderRadius.circular(HazeRadius.md),
+          borderRadius: BorderRadius.circular(HazeRadius.lg),
         ),
         child: Row(
           children: <Widget>[
-            const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+            const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
             const SizedBox(width: HazeSpacing.md),
             Expanded(
               child: Column(
@@ -142,26 +139,27 @@ class _ImportBanner extends StatelessWidget {
   }
 }
 
-class _VideoCard extends StatelessWidget {
+class _VideoCard extends ConsumerWidget {
   const _VideoCard({required this.entry, required this.onTap});
 
   final MediaEntry entry;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final haze = HazeColors.of(context);
     final type = HazeType.of(context);
 
     return PressableScale(
       onTap: onTap,
+      onLongPress: () => showEntryActions(context, ref, entry),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           AspectRatio(
             aspectRatio: 16 / 9,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(HazeRadius.sm),
+              borderRadius: BorderRadius.circular(HazeRadius.lg),
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
@@ -172,43 +170,40 @@ class _VideoCard extends StatelessWidget {
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: <Color>[
-                          haze.surfaceElevated,
-                          haze.surface,
-                        ],
+                        colors: <Color>[haze.surfaceElevated, haze.surface],
                       ),
                     ),
                     child: Center(
-                      child: HazeIcon(
-                        HazeIcons.film,
-                        size: 22,
-                        color: haze.labelTertiary,
-                      ),
+                      child: HazeIcon(HazeIcons.film, size: 22, color: haze.labelTertiary),
                     ),
                   ),
                   Positioned(
-                    right: 6,
-                    bottom: 6,
+                    right: HazeSpacing.sm,
+                    bottom: HazeSpacing.sm,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: HazeSpacing.sm,
+                        vertical: HazeSpacing.xxs,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.66),
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(HazeRadius.xs),
                       ),
                       child: Text(
                         formatDuration(entry.duration),
-                        style: type.caption2.copyWith(color: Colors.white, fontSize: 10),
+                        style: type.caption2.copyWith(color: Colors.white),
                       ),
                     ),
                   ),
                   if (entry.progressRatio > 0.01)
                     Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
+                      left: HazeSpacing.sm,
+                      right: HazeSpacing.sm,
+                      bottom: HazeSpacing.sm,
                       child: LinearProgressIndicator(
                         value: entry.progressRatio,
-                        minHeight: 3,
+                        minHeight: 4,
+                        borderRadius: BorderRadius.circular(HazeRadius.pill),
                         backgroundColor: Colors.black26,
                         valueColor: AlwaysStoppedAnimation<Color>(haze.accent),
                       ),

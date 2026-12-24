@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/db/db_provider.dart';
+import '../../data/prefs/settings.dart';
 import '../../data/models/media_entry.dart';
 import '../../data/repo/media_repo.dart';
 import '../../platform/storage_channel.dart';
 import '../../source/local/folder_scanner.dart';
+import '../../source/local/rust_scanner.dart';
 import '../../domain/enums.dart';
 /// 导入流程的状态机。
 @immutable
@@ -98,8 +100,7 @@ class ImportController extends Notifier<ImportState> {
         rootDocumentId: tree.documentId,
       );
 
-      final FolderScanner scanner = FolderScanner(ref.read(mediaRepositoryProvider));
-      final int written = await scanner.scan(
+      final int written = await _scanLibrary(
         libraryId: library.id,
         treeUri: tree.uri,
         rootDocumentId: tree.documentId,
@@ -114,7 +115,7 @@ class ImportController extends Notifier<ImportState> {
         },
       );
 
-      await updateLibraryStats(ref.read(databaseProvider), libraryId: library.id, itemCount: written);
+      await updateLibraryStats(ref.read(databaseProvider), libraryId: library.id);
 
       state = state.copyWith(
         running: false,
@@ -126,6 +127,39 @@ class ImportController extends Notifier<ImportState> {
       state = state.copyWith(running: false, error: '扫描失败：$e');
       return null;
     }
+  }
+
+  /// 按开关选扫描器：Rust 扫描（SAF 列举回调 + lofty）失败时
+  /// 回退 Dart FolderScanner 全量重扫——Rust 版写库前整表返回，
+  /// 抛错时尚未写入，回退不会重复入库。
+  Future<int> _scanLibrary({
+    required String libraryId,
+    required String treeUri,
+    required String rootDocumentId,
+    required bool Function() isCancelled,
+    required void Function(ScanProgress progress) onProgress,
+  }) async {
+    final MediaRepository repo = ref.read(mediaRepositoryProvider);
+    if (ref.read(settingsProvider).rustScannerEnabled) {
+      try {
+        return await RustFolderScanner(repo).scan(
+          libraryId: libraryId,
+          treeUri: treeUri,
+          rootDocumentId: rootDocumentId,
+          isCancelled: isCancelled,
+          onProgress: onProgress,
+        );
+      } catch (e) {
+        debugPrint('[scan] Rust 扫描失败，回退 Dart 扫描：$e');
+      }
+    }
+    return FolderScanner(repo).scan(
+      libraryId: libraryId,
+      treeUri: treeUri,
+      rootDocumentId: rootDocumentId,
+      isCancelled: isCancelled,
+      onProgress: onProgress,
+    );
   }
 
   /// 重扫一个已存在的库。
@@ -145,8 +179,7 @@ class ImportController extends Notifier<ImportState> {
         return null;
       }
 
-      final FolderScanner scanner = FolderScanner(ref.read(mediaRepositoryProvider));
-      final int written = await scanner.scan(
+      final int written = await _scanLibrary(
         libraryId: library.id,
         treeUri: library.rootPath,
         rootDocumentId: rootId,
@@ -164,7 +197,6 @@ class ImportController extends Notifier<ImportState> {
       await updateLibraryStats(
         ref.read(databaseProvider),
         libraryId: library.id,
-        itemCount: written,
       );
 
       state = state.copyWith(running: false, finished: true, written: written);

@@ -83,8 +83,12 @@ class DeviceMediaFile {
       size: (raw['size'] as num?)?.toInt() ?? 0,
       durationMs: (raw['durationMs'] as num?)?.toInt() ?? 0,
       mime: (raw['mime'] as String?) ?? '',
-      modifiedMs: (raw['dateModified'] as num?)?.toInt() ?? 0,
-      kind: (raw['kind'] as String?) == 'video' ? MediaKind.video : MediaKind.audio,
+      // MediaStore date_modified 是 Unix 秒，列名 mtimeMs 是毫秒：
+      // 入口处统一换算（低危 bug 17），库里与 SAF 的毫秒 mtime 可比。
+      modifiedMs: ((raw['dateModified'] as num?)?.toInt() ?? 0) * 1000,
+      kind: (raw['kind'] as String?) == 'video'
+          ? MediaKind.video
+          : MediaKind.audio,
       album: _blankToNull(raw['album'] as String?),
       artist: _blankToNull(raw['artist'] as String?),
     );
@@ -104,8 +108,9 @@ class DeviceMediaFile {
 /// 新增的三个方法都是围绕 content:// URI 的：
 /// `queryMediaStore` 出清单、`readRangeUri` 给网关回源、`statUri` 补文件长度。
 abstract final class MediaStoreChannel {
-  static const MethodChannel _channel =
-      MethodChannel('com.hazemare.pureplayer/storage');
+  static const MethodChannel _channel = MethodChannel(
+    'com.hazemare.pureplayer/storage',
+  );
 
   /// 扫出本机全部音频或视频。失败时抛 [PlatformException]，由调用方决定怎么提示。
   static Future<List<DeviceMediaFile>> query(MediaKind kind) async {
@@ -140,5 +145,43 @@ abstract final class MediaStoreChannel {
       <String, Object?>{'uri': uri},
     );
     return size ?? 0;
+  }
+
+  // ---------------------------------------------------------------- 文件操作
+  // MediaStore 条目不是本应用创建的时，改名/删除/写回都要用户授权：
+  // API 30+ 走 MediaStore.createWriteRequest/createDeleteRequest 系统弹窗，
+  // 用户拒绝时返回 false（不是异常），界面据此提示「未授权，未做任何修改」。
+
+  /// 重命名 MediaStore 条目（改 DISPLAY_NAME）。用户拒绝授权返回 false。
+  static Future<bool> renameUri({
+    required String uri,
+    required String newName,
+  }) async {
+    final bool? ok = await _channel.invokeMethod<bool>(
+      'renameMediaStore',
+      <String, Object?>{'uri': uri, 'newName': newName},
+    );
+    return ok ?? false;
+  }
+
+  /// 删除 MediaStore 条目。用户拒绝授权返回 false。
+  static Future<bool> deleteUri(String uri) async {
+    final bool? ok = await _channel.invokeMethod<bool>(
+      'deleteMediaStore',
+      <String, Object?>{'uri': uri},
+    );
+    return ok ?? false;
+  }
+
+  /// 整体覆写 MediaStore 条目字节（标签写回）。用户拒绝授权返回 false。
+  static Future<bool> writeUriBytes({
+    required String uri,
+    required Uint8List bytes,
+  }) async {
+    final bool? ok = await _channel.invokeMethod<bool>(
+      'writeMediaStoreBytes',
+      <String, Object?>{'uri': uri, 'bytes': bytes},
+    );
+    return ok ?? false;
   }
 }

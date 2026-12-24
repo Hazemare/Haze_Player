@@ -8,12 +8,16 @@ import '../../design/components.dart';
 import '../../design/haze_colors.dart';
 import '../../design/haze_theme.dart';
 import '../../design/icons.dart';
+import '../../design/layout.dart';
 import '../../design/list_rows.dart';
 import '../../domain/enums.dart';
+import '../../domain/media_query.dart';
 import '../browse/import_controller.dart';
+import '../entry/entry_actions.dart';
 import '../player/player_page.dart';
 
-/// 搜索页：进入即聚焦并弹出键盘，搜索框下方是一排圆角筛选胶囊。
+/// 搜索页（2026-12-24 重构后由顶部胶囊推入，不再占 Tab）：
+/// 进入即聚焦弹键盘；空查询展示最近播放；取消=返回上一页。
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
@@ -60,155 +64,166 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _KindFilter.video => video,
       _KindFilter.all => <MediaEntry>[...audio, ...video],
     };
+    final List<MediaEntry> recent =
+        ref.watch(continueWatchingProvider).asData?.value ?? const <MediaEntry>[];
     final String q = _query.trim().toLowerCase();
-    final List<MediaEntry> results = q.isEmpty
-        ? const <MediaEntry>[]
-        : pool.where((MediaEntry e) => e.title.toLowerCase().contains(q)).toList();
+    // 标题/艺人/专辑/扩展名/库名都可搜，多关键词需全部命中。
+    final List<MediaEntry> results = q.isEmpty ? const <MediaEntry>[] : searchMediaEntries(pool, q);
 
     return Scaffold(
       backgroundColor: haze.background,
       body: SafeArea(
         bottom: false,
-        child: Column(
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                HazeSpacing.lg,
-                HazeSpacing.md,
-                HazeSpacing.lg,
-                HazeSpacing.sm,
-              ),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Container(
-                      height: 40,
-                      padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.md),
-                      decoration: BoxDecoration(
-                        color: haze.surface,
-                        borderRadius: BorderRadius.circular(HazeRadius.sm),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          HazeIcon(HazeIcons.search, size: 18, color: haze.labelTertiary),
-                          const SizedBox(width: HazeSpacing.sm),
-                          Expanded(
-                            child: TextField(
-                              controller: _controller,
-                              focusNode: _focus,
-                              cursorColor: haze.accent,
-                              style: type.callout,
-                              textInputAction: TextInputAction.search,
-                              onChanged: (String v) => setState(() => _query = v),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                hintText: '搜索音视频',
-                                hintStyle: type.callout
-                                    .copyWith(color: haze.labelTertiary),
+        child: HazeContentWidth(
+          child: Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  HazeSpacing.lg,
+                  HazeSpacing.md,
+                  HazeSpacing.lg,
+                  HazeSpacing.sm,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Container(
+                        height: 56,
+                        padding: const EdgeInsets.only(left: HazeSpacing.lg, right: HazeSpacing.xs),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(HazeRadius.pill),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            HazeIcon(HazeIcons.search, size: 22, color: haze.labelSecondary),
+                            const SizedBox(width: HazeSpacing.sm),
+                            Expanded(
+                              child: TextField(
+                                controller: _controller,
+                                focusNode: _focus,
+                                cursorColor: haze.accent,
+                                style: type.callout,
+                                textInputAction: TextInputAction.search,
+                                onChanged: (String v) => setState(() => _query = v),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  hintText: '搜索音视频',
+                                  hintStyle: type.callout.copyWith(color: haze.labelTertiary),
+                                ),
                               ),
                             ),
-                          ),
-                          if (_query.isNotEmpty)
-                            GestureDetector(
-                              onTap: () {
-                                _controller.clear();
-                                setState(() => _query = '');
-                              },
-                              child: HazeIcon(HazeIcons.close,
-                                  size: 16, color: haze.labelTertiary),
-                            ),
-                        ],
+                            if (_query.isNotEmpty)
+                              IconButton(
+                                tooltip: '清除',
+                                onPressed: () {
+                                  _controller.clear();
+                                  setState(() => _query = '');
+                                },
+                                icon: HazeIcon(
+                                  HazeIcons.close,
+                                  size: 20,
+                                  color: haze.labelSecondary,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: HazeSpacing.sm),
-                  GestureDetector(
-                    onTap: () {
-                      _focus.unfocus();
-                      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-                    },
-                    child: Text('取消', style: type.subheadline.copyWith(color: haze.accent)),
-                  ),
-                ],
+                    const SizedBox(width: HazeSpacing.xs),
+                    TextButton(
+                      onPressed: () {
+                        _focus.unfocus();
+                        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+                        Navigator.of(context).maybePop();
+                      },
+                      child: const Text('取消'),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
-            // 筛选胶囊
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.lg),
-                children: <Widget>[
-                  _Chip(
-                    label: '全部',
-                    selected: _kind == _KindFilter.all,
-                    onTap: () => setState(() => _kind = _KindFilter.all),
-                  ),
-                  const SizedBox(width: HazeSpacing.sm),
-                  _Chip(
-                    label: '音频',
-                    selected: _kind == _KindFilter.audio,
-                    onTap: () => setState(() => _kind = _KindFilter.audio),
-                  ),
-                  const SizedBox(width: HazeSpacing.sm),
-                  _Chip(
-                    label: '视频',
-                    selected: _kind == _KindFilter.video,
-                    onTap: () => setState(() => _kind = _KindFilter.video),
-                  ),
-                  const SizedBox(width: HazeSpacing.sm),
-                  _Chip(
-                    label: '已导入',
-                    selected: true,
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('「未导入」需要媒体库全盘读取权限，尚未接入'),
-                        ),
-                      );
-                    },
-                  ),
-                ],
+              // 筛选胶囊
+              SizedBox(
+                height: 56,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.only(left: HazeSpacing.lg, right: HazeSpacing.xs),
+                  children: <Widget>[
+                    _FilterChip(
+                      label: '全部',
+                      selected: _kind == _KindFilter.all,
+                      onTap: () => setState(() => _kind = _KindFilter.all),
+                    ),
+                    const SizedBox(width: HazeSpacing.sm),
+                    _FilterChip(
+                      label: '音频',
+                      selected: _kind == _KindFilter.audio,
+                      onTap: () => setState(() => _kind = _KindFilter.audio),
+                    ),
+                    const SizedBox(width: HazeSpacing.sm),
+                    _FilterChip(
+                      label: '视频',
+                      selected: _kind == _KindFilter.video,
+                      onTap: () => setState(() => _kind = _KindFilter.video),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
-            Expanded(
-              child: q.isEmpty
-                  ? const HazeEmptyState(
-                      icon: HazeIcons.search,
-                      title: '输入关键词开始搜索',
-                      description: '可以按文件类型筛选，结果只显示匹配的条目。',
-                    )
-                  : results.isEmpty
-                      ? const HazeEmptyState(
-                          icon: HazeIcons.searchOff,
-                          title: '没有找到匹配项',
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.only(bottom: 120),
-                          itemCount: results.length,
-                          separatorBuilder: (BuildContext c, int i) =>
-                              const HazeDivider(indent: HazeSpacing.lg),
-                          itemBuilder: (BuildContext context, int index) {
-                              final MediaEntry e = results[index];
-                              return _ResultRow(
-                                entry: e,
-                                onTap: () => openPlayer(context, e, results),
-                              );
-                          },
-                        ),
-            ),
-          ],
+              if (q.isNotEmpty && results.isNotEmpty)
+                HazeSectionHeader(
+                  text: '结果',
+                  trailing: Text(
+                    '${results.length} 项',
+                    style: type.subheadline.copyWith(color: haze.labelSecondary),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(
+                    HazeSpacing.lg,
+                    HazeSpacing.sm,
+                    HazeSpacing.lg,
+                    HazeSpacing.sm,
+                  ),
+                ),
+              Expanded(
+                child: q.isEmpty
+                    ? (recent.isEmpty
+                          ? const HazeEmptyState(
+                              icon: HazeIcons.search,
+                              title: '输入关键词开始搜索',
+                              description: '可搜标题、艺人、专辑；空格分隔多个关键词需全部命中。',
+                            )
+                          : ListView(
+                              padding: const EdgeInsets.only(bottom: HazeSpacing.xxxl),
+                              children: <Widget>[
+                                const HazeSectionHeader(text: '最近播放'),
+                                for (final MediaEntry e in recent.take(10))
+                                  _ResultRow(entry: e, onTap: () => openPlayer(context, e, recent)),
+                              ],
+                            ))
+                    : results.isEmpty
+                    ? const HazeEmptyState(icon: HazeIcons.searchOff, title: '没有找到匹配项')
+                    : ListView.separated(
+                        padding: const EdgeInsets.only(bottom: HazeSpacing.xxxl),
+                        itemCount: results.length,
+                        separatorBuilder: (BuildContext c, int i) => const HazeDivider(indent: 80),
+                        itemBuilder: (BuildContext context, int index) {
+                          final MediaEntry e = results[index];
+                          return _ResultRow(entry: e, onTap: () => openPlayer(context, e, results));
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.selected, required this.onTap});
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({required this.label, required this.selected, required this.onTap});
 
   final String label;
   final bool selected;
@@ -216,65 +231,47 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final haze = HazeColors.of(context);
-    final type = HazeType.of(context);
     return Center(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: HazeDuration.fast,
-          padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.lg, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected ? haze.accent : haze.surface,
-            borderRadius: BorderRadius.circular(HazeRadius.pill),
-          ),
-          child: Text(
-            label,
-            style: type.caption.copyWith(
-              fontSize: 13,
-              color: selected ? Colors.white : haze.labelSecondary,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
+      child: FilterChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        onSelected: (_) => onTap(),
       ),
     );
   }
 }
 
-class _ResultRow extends StatelessWidget {
+class _ResultRow extends ConsumerWidget {
   const _ResultRow({required this.entry, required this.onTap});
 
   final MediaEntry entry;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final haze = HazeColors.of(context);
     final type = HazeType.of(context);
     final bool isAudio = entry.kind == MediaKind.audio;
     return HazeMediaRow(
       onTap: onTap,
-      leading: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(HazeRadius.xs),
-          color: haze.surfaceTertiary,
-        ),
+      onLongPress: () => showEntryActions(context, ref, entry),
+      leading: HazeRowCover(
         child: HazeIcon(
           isAudio ? HazeIcons.musicNote : HazeIcons.film,
-          size: 20,
-          color: haze.labelTertiary,
+          size: 24,
+          color: haze.labelSecondary,
         ),
       ),
       title: entry.title,
       meta: <String>[
+        if (entry.artistName.isNotEmpty) entry.artistName,
+        if (entry.album.isNotEmpty) entry.album,
         isAudio ? '音频' : '视频',
         entry.ext.toUpperCase(),
         formatBytes(entry.sizeBytes),
       ].join(' · '),
-      trailing: Text(formatDuration(entry.duration), style: type.caption),
+      trailing: Text(formatDuration(entry.duration), style: type.numeric),
     );
   }
 }
