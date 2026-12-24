@@ -1,13 +1,12 @@
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'haze_colors.dart';
 
-/// 全局外观开关：是否启用毛玻璃、是否减少动效。
+/// 全局外观开关（历史接口保留）。
 ///
-/// 用 [InheritedWidget] 而不是 Provider，是因为设计系统组件（比如 [GlassSurface]）
-/// 不该知道状态管理框架的存在——它只需要在树上方读到这两个布尔值。
+/// Material 3 重设计后表面改用 surface 色阶，不再做毛玻璃模糊；
+/// [enabled] 不再影响渲染，只保留给设置项与旧调用方兼容。
+/// [reduceMotion] 仍由动效组件读取。
 class GlassScope extends InheritedWidget {
   const GlassScope({
     super.key,
@@ -29,17 +28,17 @@ class GlassScope extends InheritedWidget {
       oldWidget.enabled != enabled || oldWidget.reduceMotion != reduceMotion;
 }
 
-/// 毛玻璃容器。
+/// Material 3 色阶表面容器（原毛玻璃容器的替代实现，API 不变）。
 ///
-/// 没有用现成的第三方玻璃包：它们大多把模糊、渐变、描边、阴影糊在一起，
-/// 而这里需要单独控制每一层——因为**性能闸门要求能随时退化成不透明**，
-/// 而且列表里必须禁用模糊（[GlassSurface] 在 [enabled] 为 false 时零开销）。
+/// 层次靠 surfaceContainer 色阶区分，不用模糊、渐变、重阴影：
+/// 默认 [HazeColors.surface]（containerLow），[tint] 可指定染色，
+/// [opacity] 不再产生透明叠加，仅在传 tint 时决定染色强度。
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
     required this.child,
     this.blur = 24,
-    this.radius = HazeRadius.xl,
+    this.radius = HazeRadius.lg,
     this.opacity = 0.10,
     this.borderOpacity = 0.14,
     this.padding,
@@ -50,73 +49,40 @@ class GlassSurface extends StatelessWidget {
   });
 
   final Widget child;
+
+  /// 历史参数：M3 表面不做模糊，保留仅为兼容调用方。
   final double blur;
   final double radius;
+
+  /// 历史参数：仅影响 [tint] 染色混合比例。
   final double opacity;
   final double borderOpacity;
   final EdgeInsetsGeometry? padding;
   final EdgeInsetsGeometry? margin;
-
-  /// 显式覆盖全局开关；为空时读 [GlassScope]。
   final bool? enabled;
-
-  /// 覆盖叠加底色（例如用封面主色染色）。
   final Color? tint;
-
   final Clip clipBehavior;
 
   @override
   Widget build(BuildContext context) {
     final haze = HazeColors.of(context);
-    final scope = GlassScope.of(context);
-    final isOn = enabled ?? scope.enabled;
-
     final borderRadius = BorderRadius.circular(radius);
+    final Color base = tint == null
+        ? haze.surface
+        : Color.alphaBlend(tint!.withValues(alpha: opacity.clamp(0.0, 1.0)), haze.surface);
 
     Widget content = child;
     if (padding != null) {
       content = Padding(padding: padding!, child: content);
     }
 
-    Widget surface;
-    if (!isOn) {
-      // 退化路径：一层纯色。这样关闭毛玻璃后不会残留任何模糊开销。
-      surface = DecoratedBox(
-        decoration: BoxDecoration(
-          color: haze.isDark ? haze.surfaceElevated : haze.surface,
-          borderRadius: borderRadius,
-          border: Border.all(color: haze.separator, width: 0.5),
-        ),
-        child: content,
-      );
-    } else {
-      final base = tint ?? (haze.isDark ? Colors.white : Colors.white);
-      surface = DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: borderRadius,
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              base.withValues(alpha: opacity + 0.04),
-              base.withValues(alpha: opacity * 0.6),
-            ],
-          ),
-          border: Border.all(color: base.withValues(alpha: borderOpacity), width: 0.5),
-        ),
-        child: content,
-      );
-
-      surface = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: surface,
-      );
-    }
-
     Widget result = ClipRRect(
       borderRadius: borderRadius,
       clipBehavior: clipBehavior,
-      child: surface,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: base, borderRadius: borderRadius),
+        child: content,
+      ),
     );
 
     if (margin != null) {
@@ -126,10 +92,9 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
-/// 贴在屏幕边缘的玻璃条（底部 Tab 栏、迷你播放条、顶部标题栏用）。
+/// 贴在屏幕边缘的色阶条（底部导航、迷你播放条、顶部标题栏用）。
 ///
-/// 与 [GlassSurface] 的区别：只有三面圆角可配、背景自带一层渐隐，
-/// 让内容滚到下面时不会硬切。
+/// Material 3 导航栏标准底色 surfaceContainer，不做模糊与渐隐。
 class GlassBar extends StatelessWidget {
   const GlassBar({
     super.key,
@@ -143,6 +108,8 @@ class GlassBar extends StatelessWidget {
 
   final Widget child;
   final double topRadius;
+
+  /// 历史参数：M3 表面不做模糊，保留仅为兼容调用方。
   final double blur;
   final bool? enabled;
   final BorderSide border;
@@ -150,41 +117,19 @@ class GlassBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final haze = HazeColors.of(context);
-    final scope = GlassScope.of(context);
-    final isOn = enabled ?? scope.enabled;
-
+    final scheme = Theme.of(context).colorScheme;
     Widget content = child;
     if (padding != null) {
       content = Padding(padding: padding!, child: content);
     }
-
     final radius = BorderRadius.vertical(top: Radius.circular(topRadius));
-
-    if (!isOn) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: haze.isDark ? const Color(0xFF161618) : haze.surface,
-          borderRadius: radius,
-          border: border == const BorderSide(width: 0) ? null : Border.fromBorderSide(border),
-        ),
-        child: content,
-      );
-    }
-
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: (haze.isDark ? const Color(0xFF0E0E10) : Colors.white).withValues(alpha: 0.72),
-            borderRadius: radius,
-            border: border == const BorderSide(width: 0) ? null : Border.fromBorderSide(border),
-          ),
-          child: content,
-        ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: radius,
+        border: border == const BorderSide(width: 0) ? null : Border.fromBorderSide(border),
       ),
+      child: content,
     );
   }
 }

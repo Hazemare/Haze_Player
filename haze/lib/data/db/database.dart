@@ -192,6 +192,9 @@ class HazeDatabase extends _$HazeDatabase {
       beforeOpen: (OpeningDetails details) async {
         // SQLite 默认不启用外键，删除库/列表时要靠它级联清理子表。
         await customStatement('PRAGMA foreign_keys = ON');
+        // 与 Rust haze-db 共存同一文件时（阶段4 实验开关），写锁
+        // 竞争等 5 秒而不是立刻 SQLITE_BUSY。
+        await customStatement('PRAGMA busy_timeout = 5000');
       },
     );
   }
@@ -199,10 +202,18 @@ class HazeDatabase extends _$HazeDatabase {
 
 /// 数据库文件放在应用私有目录，卸载即清；不进用户可见的沙盒目录，
 /// 避免与用户自己的媒体文件混在一起。
+/// drift 与 Rust haze-db 共用的数据库文件名（同一文件）。
+const String hazeDatabaseFileName = 'haze.sqlite';
+
+/// 数据库文件本体。Rust repo 切换（阶段4）打开的也是这个文件，
+/// 路径只在这里定义一份，避免两边写到不同文件。
+Future<File> hazeDatabaseFile() async {
+  final Directory dir = await getApplicationDocumentsDirectory();
+  return File(p.join(dir.path, hazeDatabaseFileName));
+}
+
 QueryExecutor openHazeDatabase() {
   return LazyDatabase(() async {
-    final Directory dir = await getApplicationDocumentsDirectory();
-    final File file = File(p.join(dir.path, 'haze.sqlite'));
-    return NativeDatabase.createInBackground(file);
+    return NativeDatabase.createInBackground(await hazeDatabaseFile());
   });
 }

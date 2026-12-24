@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'rust_core.dart';
+
 /// 把时长格式化成播放器里惯用的写法。
 ///
 /// - 小于 1 小时：`12:34`
@@ -60,6 +62,16 @@ String formatRelative(DateTime time, {DateTime? now}) {
 
 /// 把进度条上显示的百分比限制在 0..1。
 double clampProgress(Duration position, Duration total) {
+  // Rust 纯决策优先，Dart 同语义回退（见 RustCore）。
+  return RustCore.progressRatio(
+        positionMs: position.inMilliseconds,
+        durationMs: total.inMilliseconds,
+      ) ??
+      clampProgressDart(position, total);
+}
+
+/// Dart 回退实现（与 Rust progress_ratio 同语义）。
+double clampProgressDart(Duration position, Duration total) {
   if (total.inMilliseconds <= 0) return 0;
   return (position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
 }

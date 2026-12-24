@@ -7,6 +7,8 @@ import '../../domain/enums.dart';
 import '../../platform/media_store_channel.dart';
 import '../db/database.dart';
 import '../db/db_provider.dart';
+import '../db/rust_db.dart';
+import 'media_repo.dart';
 import '../models/media_entry.dart';
 import 'media_entry_mapper.dart';
 
@@ -43,7 +45,7 @@ class DeviceFolder {
       : entries
             .map(
               (MediaEntry e) =>
-                  DateTime.fromMillisecondsSinceEpoch(e.item.mtimeMs * 1000),
+                  DateTime.fromMillisecondsSinceEpoch(e.item.mtimeMs),
             )
             .reduce((DateTime a, DateTime b) => a.isAfter(b) ? a : b);
 }
@@ -76,6 +78,17 @@ class DiscoverRepository {
   static const String _libraryId = 'lib-device';
 
   Future<String> ensureLibrary() async {
+    final bool viaRust = await RustDb.tryWrite(
+      _db,
+      <TableUpdate>{
+        TableUpdate.onTable(_db.sources),
+        TableUpdate.onTable(_db.libraries),
+      },
+      (RustDbBackend backend, String path) =>
+          backend.ensureDeviceLibrary(path, RustDb.unixSeconds(DateTime.now())),
+      label: '确保本机媒体库',
+    );
+    if (viaRust) return _libraryId;
     final Source? existing = await (_db.select(
       _db.sources,
     )..where((Sources t) => t.id.equals(_sourceId))).getSingleOrNull();
@@ -114,60 +127,29 @@ class DiscoverRepository {
   /// [grantedKinds] 是用户实际授权的媒体类型（默认两种都授权）。只同步、
   /// 只判定缺失已授权的类型：只给音频权限时视频查询返回空集，若照样参与
   /// 缺失判定，全部视频会被误标 missing 从列表消失。
+  ///
+  /// 阶段4：开关开时整轮同步走 Rust 单事务（ensure 库/旧 id 迁移/
+  /// 批量 upsert/缺失判定/统计），失败回退 Dart 路径。两条路径同语义：
+  /// 保留 addedAt（bug 12）、清 missingAt（bug 4）、只判定已授权
+  /// 类型（bug 3）、旧 id 同 kind 才迁移（bug 1）。
+  /// Dart 路径批量写库（低危 bug 21：此前逐条 insert + 逐条查旧 id）。
   Future<SyncResult> sync({
     Set<MediaKind> grantedKinds = const <MediaKind>{
       MediaKind.audio,
       MediaKind.video,
     },
   }) async {
-    final String libraryId = await ensureLibrary();
-    final Set<String> seen = <String>{};
+    // 先收集全部文件（stat 补大小有界并行），再一次性写库。
+    final List<({DeviceMediaFile file, MediaKind kind, int size})> collected =
+        <({DeviceMediaFile file, MediaKind kind, int size})>[];
     int audio = 0;
     int video = 0;
-
     for (final MediaKind kind in MediaKind.values) {
       if (!grantedKinds.contains(kind)) continue;
       final List<DeviceMediaFile> files = await _queryMedia(kind);
-      for (final DeviceMediaFile file in files) {
-        // MediaStore 音频表与视频表的 _ID 是独立命名空间（音频 123 与
-        // 视频 123 是两个文件），id 必须带 kind，否则同号条目互相覆盖。
-        final String id = 'dev-${kind.name}-${file.id}';
-        seen.add(id);
-        // 存量旧 id（dev-<id>）迁移到新 id，保住进度/收藏/列表引用。
-        await _migrateLegacyId(
-          libraryId: libraryId,
-          legacyId: 'dev-${file.id}',
-          newId: id,
-          kind: kind,
-        );
-        // MediaStore 的 _size 偶尔是 0，补一次 stat，否则网关拿不到 Content-Length。
-        int size = file.size;
-        if (size <= 0) {
-          size = await _statMedia(file.uri);
-        }
-        await _db
-            .into(_db.mediaItems)
-            .insertOnConflictUpdate(
-              MediaItemsCompanion.insert(
-                id: id,
-                libraryId: libraryId,
-                path: file.path.isEmpty ? file.uri : file.path,
-                docId: Value<String>(file.uri),
-                title: file.title,
-                kind: kind,
-                ext: file.ext,
-                size: size,
-                mtimeMs: file.modifiedMs,
-                durationMs: Value<int>(file.durationMs),
-                album: Value<String?>(file.album),
-                artist: Value<String?>(file.artist),
-                fingerprint: 'media-store:${kind.name}:${file.id}',
-                addedAt: DateTime.now(),
-                // 文件这次扫到了就不是缺失：显式清 missingAt，否则曾被
-                // 标 missing 的条目重扫成功也永远被过滤隐藏。
-                missingAt: const Value<DateTime?>(null),
-              ),
-            );
+      final List<int> sizes = await _statSizes(files);
+      for (int i = 0; i < files.length; i++) {
+        collected.add((file: files[i], kind: kind, size: sizes[i]));
         if (kind == MediaKind.audio) {
           audio++;
         } else {
@@ -176,11 +158,76 @@ class DiscoverRepository {
       }
     }
 
+    final DateTime now = DateTime.now();
+    final List<MediaItemsCompanion> rows = <MediaItemsCompanion>[];
+    final List<String> legacyIds = <String>[];
+    final Set<String> seen = <String>{};
+    for (final ({DeviceMediaFile file, MediaKind kind, int size}) entry
+        in collected) {
+      // MediaStore 音频表与视频表的 _ID 是独立命名空间（音频 123 与
+      // 视频 123 是两个文件），id 必须带 kind，否则同号条目互相覆盖。
+      final String id = 'dev-${entry.kind.name}-${entry.file.id}';
+      seen.add(id);
+      legacyIds.add('dev-${entry.file.id}');
+      rows.add(
+        MediaItemsCompanion.insert(
+          id: id,
+          libraryId: _libraryId,
+          path: entry.file.path.isEmpty ? entry.file.uri : entry.file.path,
+          docId: Value<String>(entry.file.uri),
+          title: entry.file.title,
+          kind: entry.kind,
+          ext: entry.file.ext,
+          size: entry.size,
+          mtimeMs: entry.file.modifiedMs,
+          durationMs: Value<int>(entry.file.durationMs),
+          album: Value<String?>(entry.file.album),
+          artist: Value<String?>(entry.file.artist),
+          fingerprint: 'media-store:${entry.kind.name}:${entry.file.id}',
+          addedAt: now,
+          // 文件这次扫到了就不是缺失：显式清 missingAt，否则曾被
+          // 标 missing 的条目重扫成功也永远被过滤隐藏。
+          missingAt: const Value<DateTime?>(null),
+        ),
+      );
+    }
+
+    final bool viaRust = await RustDb.tryWrite(
+      _db,
+      <TableUpdate>{
+        TableUpdate.onTable(_db.sources),
+        TableUpdate.onTable(_db.libraries),
+        TableUpdate.onTable(_db.mediaItems),
+        TableUpdate.onTable(_db.progressEntries),
+        TableUpdate.onTable(_db.favorites),
+        TableUpdate.onTable(_db.playlistItems),
+        TableUpdate.onTable(_db.historyEntries),
+      },
+      (RustDbBackend backend, String path) async {
+        await backend.discoverSync(
+          path,
+          rows.map(dbMediaItemOf).toList(growable: false),
+          legacyIds,
+          <int>[for (final MediaKind k in grantedKinds) k.index],
+          RustDb.unixSeconds(now),
+        );
+      },
+      label: '发现同步',
+    );
+    if (viaRust) {
+      return SyncResult(total: seen.length, audio: audio, video: video);
+    }
+
+    // Dart 回退路径。
+    await ensureLibrary();
+    await _migrateLegacyIds(rows, legacyIds);
+    await upsertMediaRowsDart(_db, rows);
+
     // 已经被用户在系统里删掉的条目，标成缺失而不是删除：
     // 删了会把播放进度、播放列表引用一起级联干掉。
     final List<MediaItem> known = await (_db.select(
       _db.mediaItems,
-    )..where((MediaItems t) => t.libraryId.equals(libraryId))).get();
+    )..where((MediaItems t) => t.libraryId.equals(_libraryId))).get();
     final List<String> vanished = <String>[
       for (final MediaItem item in known)
         // 未授权 kind 本次根本没扫，不参与缺失判定。
@@ -190,27 +237,27 @@ class DiscoverRepository {
           item.id,
     ];
     if (vanished.isNotEmpty) {
-      await (_db.update(
-        _db.mediaItems,
-      )..where((MediaItems t) => t.id.isIn(vanished))).write(
-        MediaItemsCompanion(missingAt: Value<DateTime>(DateTime.now())),
-      );
+      await (_db.update(_db.mediaItems)
+            ..where((MediaItems t) => t.id.isIn(vanished)))
+          .write(MediaItemsCompanion(missingAt: Value<DateTime>(now)));
     }
 
     // 库条目数按实际未缺失条目算：只授权一种类型时 seen 只是子集，
     // 直接写 seen.length 会把另一种类型的条目数抹掉。
     final int aliveCount =
-        (await (_db.select(_db.mediaItems)..where(
-                  (MediaItems t) =>
-                      t.libraryId.equals(libraryId) & t.missingAt.isNull(),
-                ))
-                .get())
-            .length;
+        await (_db.selectOnly(_db.mediaItems)
+              ..addColumns(<Expression<Object>>[countAll()])
+              ..where(
+                _db.mediaItems.libraryId.equals(_libraryId) &
+                    _db.mediaItems.missingAt.isNull(),
+              ))
+            .map((TypedResult row) => row.read(countAll()) ?? 0)
+            .getSingle();
     await (_db.update(
       _db.libraries,
-    )..where((Libraries t) => t.id.equals(libraryId))).write(
+    )..where((Libraries t) => t.id.equals(_libraryId))).write(
       LibrariesCompanion(
-        lastScanAt: Value<DateTime>(DateTime.now()),
+        lastScanAt: Value<DateTime>(now),
         itemCount: Value<int>(aliveCount),
       ),
     );
@@ -218,93 +265,65 @@ class DiscoverRepository {
     return SyncResult(total: seen.length, audio: audio, video: video);
   }
 
-  /// 把旧格式 id（`dev-<MediaStore _ID>`，不带 kind）迁移到新 id。
-  ///
-  /// 旧 id 时代音视频同号会互相覆盖，库里那行实际是最后扫到的那个文件，
-  /// 其 [MediaItem.kind] 标明它到底是谁：只有 kind 与本次文件一致时才迁移
-  /// （进度/收藏/播放列表/历史引用一并改指新 id，不静默丢数据）；kind 不
-  /// 一致说明这行是另一个文件，等它自己那类同步时再迁。
-  /// 新 id 已存在（迁移过一半）时合并子表引用后删旧行：进度保留较新一条，
-  /// 收藏保留新行已有的，列表/历史直接改指。
-  Future<void> _migrateLegacyId({
-    required String libraryId,
-    required String legacyId,
-    required String newId,
-    required MediaKind kind,
-  }) async {
-    if (legacyId == newId) return;
-    final MediaItem? legacy =
-        await (_db.select(_db.mediaItems)..where(
-              (MediaItems t) =>
-                  t.id.equals(legacyId) & t.libraryId.equals(libraryId),
-            ))
-            .getSingleOrNull();
-    if (legacy == null || legacy.kind != kind) return;
-    final MediaItem? existing = await (_db.select(
-      _db.mediaItems,
-    )..where((MediaItems t) => t.id.equals(newId))).getSingleOrNull();
+  /// MediaStore 的 _size 偶尔是 0，补一次 stat，否则网关拿不到
+  /// Content-Length。需要补的条目有界并行（4 路），其余直接用原值。
+  Future<List<int>> _statSizes(List<DeviceMediaFile> files) async {
+    final List<int> sizes = <int>[
+      for (final DeviceMediaFile f in files) f.size,
+    ];
+    final List<int> needStat = <int>[
+      for (int i = 0; i < files.length; i++)
+        if (sizes[i] <= 0) i,
+    ];
+    const int concurrency = 4;
+    for (int start = 0; start < needStat.length; start += concurrency) {
+      final List<int> chunk = needStat.sublist(
+        start,
+        start + concurrency > needStat.length
+            ? needStat.length
+            : start + concurrency,
+      );
+      final List<int> results = await Future.wait(<Future<int>>[
+        for (final int i in chunk) _statMedia(files[i].uri),
+      ]);
+      for (int j = 0; j < chunk.length; j++) {
+        sizes[chunk[j]] = results[j];
+      }
+    }
+    return sizes;
+  }
 
+  /// 把旧格式 id（`dev-<MediaStore _ID>`，不带 kind）批量迁移到新 id。
+  ///
+  /// 先一查把库内现有 id/kind 读成映射，只对真正存在的旧行做迁移
+  /// （此前逐条查旧 id，大库同步每条两次查询，低危 bug 21）。
+  /// 旧 id 时代音视频同号会互相覆盖，库里那行实际是最后扫到的那个
+  /// 文件，其 kind 标明它到底是谁：只有 kind 与本次文件一致时才
+  /// 迁移（进度/收藏/播放列表/历史引用一并改指，不静默丢数据）。
+  Future<void> _migrateLegacyIds(
+    List<MediaItemsCompanion> rows,
+    List<String> legacyIds,
+  ) async {
+    final List<MediaItem> known = await (_db.select(
+      _db.mediaItems,
+    )..where((MediaItems t) => t.libraryId.equals(_libraryId))).get();
+    final Map<String, MediaKind> kindById = <String, MediaKind>{
+      for (final MediaItem item in known) item.id: item.kind,
+    };
+    final List<({String legacyId, String newId})> migrations =
+        <({String legacyId, String newId})>[];
+    for (int i = 0; i < rows.length; i++) {
+      final String legacyId = legacyIds[i];
+      final String newId = rows[i].id.value;
+      if (legacyId == newId) continue;
+      if (kindById[legacyId] == rows[i].kind.value) {
+        migrations.add((legacyId: legacyId, newId: newId));
+      }
+    }
+    if (migrations.isEmpty) return;
     await _db.transaction(() async {
-      // 改主键与改子表引用互为外键依赖，延后到事务提交时统一校验。
-      await _db.customStatement('PRAGMA defer_foreign_keys = ON');
-      if (existing == null) {
-        await _db.customUpdate(
-          'UPDATE media_items SET id = ? WHERE id = ?',
-          variables: <Variable<Object>>[
-            Variable<String>(newId),
-            Variable<String>(legacyId),
-          ],
-          updates: <TableInfo<Table, Object?>>{_db.mediaItems},
-        );
-      } else {
-        // 进度：两边都有时保留更新时间较新的一条。
-        final ProgressEntry? legacyProgress =
-            await (_db.select(_db.progressEntries)
-                  ..where((ProgressEntries t) => t.mediaId.equals(legacyId)))
-                .getSingleOrNull();
-        final ProgressEntry? newProgress =
-            await (_db.select(_db.progressEntries)
-                  ..where((ProgressEntries t) => t.mediaId.equals(newId)))
-                .getSingleOrNull();
-        if (legacyProgress != null &&
-            newProgress != null &&
-            !legacyProgress.updatedAt.isAfter(newProgress.updatedAt)) {
-          await (_db.delete(
-            _db.progressEntries,
-          )..where((ProgressEntries t) => t.mediaId.equals(legacyId))).go();
-        } else if (legacyProgress != null && newProgress != null) {
-          await (_db.delete(
-            _db.progressEntries,
-          )..where((ProgressEntries t) => t.mediaId.equals(newId))).go();
-        }
-        // 收藏主键是 mediaId：新行已有收藏时删旧行那条，避免冲突。
-        final Favorite? newFavorite = await (_db.select(
-          _db.favorites,
-        )..where((Favorites t) => t.mediaId.equals(newId))).getSingleOrNull();
-        if (newFavorite != null) {
-          await (_db.delete(
-            _db.favorites,
-          )..where((Favorites t) => t.mediaId.equals(legacyId))).go();
-        }
-      }
-      for (final String table in <String>[
-        'progress_entries',
-        'playlist_items',
-        'favorites',
-        'history_entries',
-      ]) {
-        await _db.customUpdate(
-          'UPDATE $table SET media_id = ? WHERE media_id = ?',
-          variables: <Variable<Object>>[
-            Variable<String>(newId),
-            Variable<String>(legacyId),
-          ],
-        );
-      }
-      if (existing != null) {
-        await (_db.delete(
-          _db.mediaItems,
-        )..where((MediaItems t) => t.id.equals(legacyId))).go();
+      for (final ({String legacyId, String newId}) m in migrations) {
+        await migrateMediaIdDart(_db, m.legacyId, m.newId);
       }
     });
   }

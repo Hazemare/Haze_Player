@@ -1,18 +1,19 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart' show MethodChannel, SystemUiOverlayStyle;
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/prefs/settings.dart';
 import '../design/glass.dart';
+import '../design/haze_colors.dart';
 import '../design/haze_theme.dart';
+import '../features/player/player_page.dart';
+import '../platform/external_intent.dart';
+import '../player/playback_controller.dart';
 import 'router.dart';
 
-/// iOS 风格的滚动行为：不显示常驻滚动条，也不做过度的 overscroll 拉伸。
-///
-/// 默认的 [MaterialScrollBehavior] 在 Android 上会给所有可滚动区域挂一根滚动条，
-/// 空状态页上会看到贴着左边缘的一条竖线，很破坏观感。
+/// 滚动行为：不显示常驻滚动条（Material 3 简约风，内容优先）。
 class HazeScrollBehavior extends MaterialScrollBehavior {
   const HazeScrollBehavior();
 
@@ -40,18 +41,79 @@ class HazeScrollBehavior extends MaterialScrollBehavior {
   }
 }
 
-class HazeApp extends ConsumerWidget {
+class HazeApp extends ConsumerStatefulWidget {
   const HazeApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HazeApp> createState() => _HazeAppState();
+}
+
+class _HazeAppState extends ConsumerState<HazeApp> {
+  static const MethodChannel _channel = MethodChannel('com.hazemare.pureplayer/storage');
+
+  /// Material You 动态取色种子；取不到（低版本系统/非 Android）时为 null，
+  /// 主题回退谷歌蓝种子色。
+  Color? _seedColor;
+
+  /// 播放页是否已在根栈上（外部打开热启动时避免重复推页）。
+  bool _playerOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDynamicColor();
+    // 「打开方式」：冷启动取初始文件，热启动听原生回调。
+    ExternalIntentChannel.listen(_handleExternalIntent);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ExternalMediaIntent? initial =
+          await ExternalIntentChannel.takeInitial();
+      if (initial != null && mounted) _handleExternalIntent(initial);
+    });
+  }
+
+  /// 外部打开一个文件：标记外部会话（返回即退出），直达播放页播放。
+  /// 播放页已打开时只切换播放，不重复推页。
+  void _handleExternalIntent(ExternalMediaIntent intent) {
+    ref.read(externalLaunchProvider.notifier).enter();
+    final entry = intent.toEntry();
+    if (_playerOpen) {
+      ref.read(playbackControllerProvider.notifier).playEntry(entry);
+      return;
+    }
+    final NavigatorState? nav = rootNavigatorKey.currentState;
+    if (nav == null) return;
+    _playerOpen = true;
+    nav
+        .push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (_) => PlayerPage(entry: entry),
+          ),
+        )
+        .whenComplete(() => _playerOpen = false);
+  }
+
+  Future<void> _loadDynamicColor() async {
+    try {
+      final int? argb = await _channel.invokeMethod<int>('dynamicColorSeed');
+      if (argb != null && mounted) {
+        setState(() => _seedColor = Color(argb));
+      }
+    } catch (_) {
+      // 动态取色只是锦上添花，失败静默回退种子色。
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    final Color seed = _seedColor ?? HazeColors.seed;
 
     return MaterialApp.router(
       title: 'Haze',
       debugShowCheckedModeBanner: false,
-      theme: HazeTheme.light(),
-      darkTheme: HazeTheme.dark(),
+      theme: HazeTheme.light(seed),
+      darkTheme: HazeTheme.dark(seed),
       themeMode: settings.materialThemeMode,
       routerConfig: ref.watch(routerProvider),
       scrollBehavior: const HazeScrollBehavior(),

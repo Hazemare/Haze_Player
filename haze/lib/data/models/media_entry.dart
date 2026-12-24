@@ -18,6 +18,7 @@ class MediaEntry {
     required this.sourceKind,
     required this.treeUri,
     this.album = '',
+    this.isExternal = false,
   });
 
   final MediaItem item;
@@ -31,6 +32,10 @@ class MediaEntry {
 
   /// 音乐条目所属专辑名（已归一）。
   final String album;
+
+  /// 「打开方式」从外部带进来的一次性条目：不在数据库里，
+  /// 进度/历史/收藏一律不落盘（写了会撞外键）。
+  final bool isExternal;
 
   String get id => item.id;
   String get title => item.title;
@@ -62,15 +67,16 @@ class MediaEntry {
   int get trackNo => item.trackNo ?? 0;
   int get discNo => item.discNo ?? 1;
 
-  MediaEntry copyWith({ProgressEntry? progress}) {
+  MediaEntry copyWith({ProgressEntry? progress, MediaItem? item}) {
     return MediaEntry(
-      item: item,
+      item: item ?? this.item,
       progress: progress ?? this.progress,
       libraryName: libraryName,
       sourceId: sourceId,
       sourceKind: sourceKind,
       treeUri: treeUri,
-      album: album,
+      album: item == null ? album : (item.album ?? '未知专辑'),
+      isExternal: isExternal,
     );
   }
 }
