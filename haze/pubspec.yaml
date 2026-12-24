@@ -23,6 +23,9 @@ dependencies:
   media_kit_video: ^2.0.1
   media_kit_libs_android_video: ^1.3.8
 
+  # Rust 核心桥接（版本与 rust/crates/haze-bridge 的 crate 严格一致）
+  flutter_rust_bridge: 2.13.0
+
   # 状态与路由
   flutter_riverpod: ^3.5.0
   go_router: ^18.1.5
@@ -57,6 +60,11 @@ dependencies:
   audio_metadata_reader: ^1.8.1
   flutter_svg: ^2.5.1
   permission_handler: ^13.0.2
+
+# 自编 libmpv（FFmpeg 7.1.1 / mpv 0.40.0，含频谱滤镜），构建说明见 docs/LIBMPV-BUILD.md
+dependency_overrides:
+  media_kit_libs_android_video:
+    path: third_party/media_kit_libs_android_video
 
 dev_dependencies:
   flutter_test:

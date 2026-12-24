@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../data/db/database.dart';
+import '../../data/db/rust_db.dart';
 import '../../domain/enums.dart';
 import 'audio_tag_reader.dart';
 
@@ -24,9 +25,15 @@ class MetadataBackfill {
 
     final JoinedSelectStatement<HasResultSet, dynamic> q =
         _db.select(_db.mediaItems).join(<Join<HasResultSet, dynamic>>[
-      innerJoin(_db.libraries, _db.libraries.id.equalsExp(_db.mediaItems.libraryId)),
-      innerJoin(_db.sources, _db.sources.id.equalsExp(_db.libraries.sourceId)),
-    ])
+            innerJoin(
+              _db.libraries,
+              _db.libraries.id.equalsExp(_db.mediaItems.libraryId),
+            ),
+            innerJoin(
+              _db.sources,
+              _db.sources.id.equalsExp(_db.libraries.sourceId),
+            ),
+          ])
           ..where(_db.mediaItems.kind.equalsValue(MediaKind.audio))
           ..where(_db.mediaItems.album.isNull())
           ..where(_db.mediaItems.docId.isNotNull())
@@ -53,23 +60,49 @@ class MetadataBackfill {
         continue;
       }
 
-      final AudioTags? tags = await AudioTagReader.read(treeUri: treeUri, documentId: docId);
+      final AudioTags? tags = await AudioTagReader.read(
+        treeUri: treeUri,
+        documentId: docId,
+      );
       if (tags == null) {
         failed++;
       } else {
-        await (_db.update(_db.mediaItems)..where((MediaItems t) => t.id.equals(item.id))).write(
-          MediaItemsCompanion(
-            title: tags.title == null ? const Value.absent() : Value<String>(tags.title!),
-            album: Value<String?>(tags.album),
-            artist: Value<String?>(tags.artist),
-            genre: Value<String?>(tags.genre),
-            year: Value<int?>(tags.year),
-            trackNo: Value<int?>(tags.trackNo),
-            durationMs: (tags.durationMs ?? 0) > 0
-                ? Value<int>(tags.durationMs!)
-                : const Value.absent(),
+        // 阶段4：开关开时写走 Rust，失败回退 drift。
+        final bool viaRust = await RustDb.tryWrite(
+          _db,
+          <TableUpdate>{TableUpdate.onTable(_db.mediaItems)},
+          (RustDbBackend backend, String path) => backend.mediaUpdateTags(
+            path,
+            item.id,
+            tags.title,
+            tags.album,
+            tags.artist,
+            tags.genre,
+            tags.year,
+            tags.trackNo,
+            tags.durationMs ?? 0,
           ),
+          label: '标签回填',
         );
+        if (!viaRust) {
+          await (_db.update(
+            _db.mediaItems,
+          )..where((MediaItems t) => t.id.equals(item.id))).write(
+            MediaItemsCompanion(
+              title: tags.title == null
+                  ? const Value.absent()
+                  : Value<String>(tags.title!),
+              album: Value<String?>(tags.album),
+              artist: Value<String?>(tags.artist),
+              genre: Value<String?>(tags.genre),
+              year: Value<int?>(tags.year),
+              trackNo: Value<int?>(tags.trackNo),
+              durationMs: (tags.durationMs ?? 0) > 0
+                  ? Value<int>(tags.durationMs!)
+                  : const Value.absent(),
+            ),
+          );
+        }
         ok++;
       }
 

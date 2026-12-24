@@ -1,11 +1,25 @@
 import 'package:flutter/foundation.dart' show debugPrint, immutable;
 import 'package:media_kit/media_kit.dart';
 
+import 'sound_effects.dart';
+import 'spectrum.dart';
+
 /// 均衡器的 10 个频段中心频率（Hz）。
 ///
 /// 表头这一段选的是"标准 10 段图示均衡器"的分法：低频 31/62 管轰鸣，
 /// 125～500 管人声胸腔，1k～4k 管齿音与存在感，8k/16k 管空气感。
-const List<int> equalizerBands = <int>[31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const List<int> equalizerBands = <int>[
+  31,
+  62,
+  125,
+  250,
+  500,
+  1000,
+  2000,
+  4000,
+  8000,
+  16000,
+];
 
 /// 「关」的 id。设置里存的默认值就是它。
 const String equalizerOffId = 'off';
@@ -35,7 +49,8 @@ int clampEqualizerGain(int db) {
 }
 
 /// 频段在界面上的写法：1 kHz 以上按 kHz 写（1k / 2k / … / 16k），其余写原值。
-String equalizerBandLabel(int hz) => hz >= 1000 ? '${hz ~/ 1000} kHz' : '$hz Hz';
+String equalizerBandLabel(int hz) =>
+    hz >= 1000 ? '${hz ~/ 1000} kHz' : '$hz Hz';
 
 /// 一个均衡器预设：10 段增益（dB）。
 @immutable
@@ -123,7 +138,10 @@ EqualizerPreset customEqualizerPreset(List<int> gains) {
 ///
 /// 与 [equalizerPresetById] 的唯一区别：`custom` 那里要用设置里的曲线现场拼，
 /// 不能回落到「关」——选着「自定义」却静音均衡，比不生效更难查。
-EqualizerPreset equalizerPresetFor(String id, {List<int> customGains = const <int>[]}) {
+EqualizerPreset equalizerPresetFor(
+  String id, {
+  List<int> customGains = const <int>[],
+}) {
   if (id == equalizerCustomId) return customEqualizerPreset(customGains);
   return equalizerPresetById(id);
 }
@@ -136,69 +154,199 @@ EqualizerPreset equalizerPresetFor(String id, {List<int> customGains = const <in
 /// 结果只有第一段被挂上。
 ///
 /// 全 0 的增益返回空串：写空串就是清空整条链（「关」与"自定义但一段都没抬"都走这里）。
-String equalizerAfValue(List<double> gains) {
+/// 10 段增益拼成的滤镜片段列表（`equalizer=...` × 非零段数）。
+///
+/// 抽成片段而不是整串，是为了与频谱分析段拼进同一张 lavfi 图
+/// （见 [combinedAfValue]）：`af` 只能写一条，均衡器与频谱必须
+/// 共用这一条，谁都不能单独写、把对方冲掉。
+List<String> equalizerGraphParts(List<double> gains) {
   final List<String> parts = <String>[];
   for (int i = 0; i < equalizerBands.length && i < gains.length; i++) {
     final double gain = gains[i];
     // 0 dB 的段直接不写进图里：多一级双二阶滤波只带来相位代价，听不出增益。
     if (gain == 0) continue;
     // width_type=o + width=1：一个倍频程的带宽，是图示均衡器的常用斜率。
-    parts.add('equalizer=f=${equalizerBands[i]}:width_type=o:width=1:g=${_db(gain)}');
+    parts.add(
+      'equalizer=f=${equalizerBands[i]}:width_type=o:width=1:g=${_db(gain)}',
+    );
   }
+  return parts;
+}
+
+String equalizerAfValue(List<double> gains) {
+  final List<String> parts = equalizerGraphParts(gains);
   return parts.isEmpty ? '' : 'lavfi=[${parts.join(',')}]';
+}
+
+/// 均衡器 + 频谱分析合并后的一条 `af` 值（统一管理的唯一出口）。
+///
+/// [spectrum] 为真时整图是「均衡器段 → 分流 → 主路直通 + 侧路分析」
+/// （图结构见 spectrum.dart 的 [spectrumGraph]）；为假时退化为
+/// 纯均衡器（全 0 增益则空串清空）。方括号不能省，理由同上。
+String combinedAfValue(
+  List<double> gains, {
+  required bool spectrum,
+  List<String> surroundParts = const <String>[],
+}) {
+  final List<String> mainParts = <String>[
+    ...equalizerGraphParts(gains),
+    ...surroundParts,
+  ];
+  if (!spectrum) {
+    return mainParts.isEmpty ? '' : 'lavfi=[${mainParts.join(',')}]';
+  }
+  return 'lavfi=[${spectrumGraph(mainParts)}]';
 }
 
 /// 3.0 → "3"、1.5 → "1.5"。mpv 认 "3.0"，但日志里那串滤镜干净一点更好读。
 String _db(double gain) =>
     gain == gain.roundToDouble() ? gain.toInt().toString() : gain.toString();
 
-/// 把一组 10 段增益挂到 mpv 上。成功返回 true，失败返回 false（**不抛**）。
+/// `af` 统一管理状态：当前均衡器增益 + 频谱分析开关。
 ///
-/// 预设、自定义、换文件之后的重挂，**全都走这一条**：写 `af`、回读校验、
-/// 把失败吞成日志，这三件事各写一遍早晚会漏一份，而漏掉的那份表现成
-/// "看着开了却听不出变化"，最难查。
+/// mpv 的 `af` 是整体替换语义，均衡器与频谱分析只能共用一条链，
+/// 所以两者的状态都记在这里，任何一方的变更都重拼整条
+/// [combinedAfValue] 一次写入——均衡器弹层改预设不会摘掉频谱图，
+/// 播放页挂/摘频谱图也不会清掉均衡器。切歌 loadfile 后 af 被内核
+/// 清掉，[reapplyStoredEqualizer] 按这里记的状态（含频谱开关）
+/// 整条重挂。
+List<double> _currentGains = List<double>.filled(equalizerBands.length, 0);
+bool _spectrumEnabled = false;
+bool _surroundEnabled = false;
+double _surroundIntensity = 0.6;
+double _surroundRotationHz = defaultSurroundRotationHz;
+TrackSoundParams _trackParams = const TrackSoundParams();
+
+/// af 写入串行链：挂图、摘图、改均衡器、切歌重挂可能并发触发，
+/// 排队执行保证最后写入的是最新状态，不被先发的旧写入覆盖。
+Future<bool> _afChainTail = Future<bool>.value(true);
+
+/// 频谱分析当前是否挂着（播放页决定挂摘，见 [setSpectrumEnabled]）。
+bool get spectrumEnabled => _spectrumEnabled;
+
+/// 把当前状态（均衡器 + 频谱）整条写进 mpv。成功 true，失败 false（**不抛**）。
 ///
-/// media_kit 没有暴露音频滤镜链，只有 [NativePlayer.setProperty] 这个"官方留的口子"
-/// 能写 `af`（mpv 的音频滤镜属性，空串即清空整条链）。
+/// media_kit 没有暴露音频滤镜链，只有 [NativePlayer.setProperty] 这个
+/// "官方留的口子"能写 `af`（空串即清空整条链）。但它不一定可用：
+/// `Player.platform` 只在原生后端才是 [NativePlayer]，`setProperty`
+/// 自身也可能抛（已 dispose、属性被内核换掉）。所有失败都吞成一条
+/// 中文日志 + false，由调用方决定要不要提示——滤镜坏掉不该拖垮播放。
 ///
-/// 但它不一定可用：`Player.platform` 只在原生后端才是 [NativePlayer]
-/// （Web 后端是另一个类），`setProperty` 自身也可能抛（已 dispose、属性被内核换掉）。
-/// 所以这里把所有失败都吞成一条中文日志 + false，由调用方决定要不要提示用户——
-/// 均衡器坏掉是耳朵的事，不该把播放一起拖垮。
+/// **还要回读一次 `af`。** `setProperty` 走 `mpv_set_property_string`，
+/// 错误码 media_kit 直接丢掉：滤镜缺失（旧 libmpv 没有 astats 等）
+/// 或参数被拒时既不抛也不返回值，只能写完读回来确认。回读不逐字
+/// 比对（mpv 会规范化滤镜串），只认关键标记：均衡器段认 `equalizer`，
+/// 频谱段认 `astats`。
 ///
-/// **还要回读一次 `af`。** `setProperty` 走的是 `mpv_set_property_string`，
-/// 它的错误码 media_kit 直接丢掉：内核里没有 libavfilter、或者滤镜参数被拒时，
-/// 这里既不会抛也不会返回值，只能靠"写完读回来"才知道到底挂上没有。
-/// 回读不逐字比对（mpv 会把滤镜串规范化），只认"里面有没有 equalizer"。
+/// **频谱图挂不上时自动回退纯均衡器。** 装饰动效绝不能连累听感：
+/// 带频谱的整图被拒（旧库/图构建失败）时，把频谱开关关掉、只写
+/// 均衡器段，并返回均衡器那次的结果；波浪侧拿不到真实电平会
+/// 自动回退模拟律动。
+Future<bool> _applyAfChain(Player player, {required String label}) {
+  final Future<bool> run = _afChainTail.then(
+    (_) => _applyAfChainNow(player, label: label),
+  );
+  _afChainTail = run;
+  return run;
+}
+
+Future<bool> _applyAfChainNow(Player player, {required String label}) async {
+  try {
+    final PlatformPlayer? platform = player.platform;
+    if (platform is! NativePlayer) {
+      debugPrint('[af] 这个内核不支持音频滤镜（platform=${platform.runtimeType}）');
+      return false;
+    }
+    if (_spectrumEnabled) {
+      // ametadata 的电平在 ffmpeg verbose 日志里：先开 msg-level
+      // 再挂图，否则图挂上也收不到电平。all=warn 压住其它模块，
+      // 只放 ffmpeg=v（player_engine 侧还会过滤 verbose 行不打印）。
+      await platform.setProperty('msg-level', 'all=warn,ffmpeg=v');
+    }
+    final List<String> surroundParts = surroundGraphParts(
+      enabled: _surroundEnabled,
+      intensity: _surroundIntensity,
+      rotationHz: _surroundRotationHz,
+      track: _trackParams,
+    );
+    final String af = combinedAfValue(
+      _currentGains,
+      spectrum: _spectrumEnabled,
+      surroundParts: surroundParts,
+    );
+    await platform.setProperty('af', af);
+    final String applied = await platform.getProperty('af');
+    final bool eqWanted = equalizerGraphParts(_currentGains).isNotEmpty;
+    final bool eqOk = !eqWanted || applied.contains('equalizer');
+    final bool spectrumOk = !_spectrumEnabled || applied.contains('astats');
+    // 环绕段标记：extrastereo/haas/apulsator 任一在回读里即算挂上。
+    // 整图被拒时 af 回读为空/旧值，标记全缺 = 环绕没挂上。
+    final bool surroundWanted = surroundParts.isNotEmpty;
+    final bool surroundOk =
+        !surroundWanted ||
+        applied.contains('extrastereo') ||
+        applied.contains('haas') ||
+        applied.contains('apulsator');
+    debugPrint(
+      '[af] 应用「$label」spectrum=$_spectrumEnabled '
+      'af长度=${af.length} 回读含equalizer=${applied.contains('equalizer')} '
+      '含astats=${applied.contains('astats')}',
+    );
+    if (eqOk && spectrumOk && surroundOk) {
+      if (!_spectrumEnabled) {
+        // 摘图后把 ffmpeg verbose 关回去，日志量恢复常态。
+        await platform.setProperty('msg-level', 'all=warn');
+      }
+      return true;
+    }
+    if (_spectrumEnabled && !spectrumOk) {
+      debugPrint('[af] 频谱分析图被内核拒绝，回退纯均衡器（动效走模拟律动）');
+      _spectrumEnabled = false;
+      return await _applyAfChainNow(player, label: '$label·回退');
+    }
+    if (surroundWanted && !surroundOk) {
+      // 旧 libmpv 没有环绕滤镜：关掉环绕段重挂，均衡器与
+      // 频谱不受连累。
+      debugPrint('[af] 环绕滤镜被内核拒绝，回退无环绕链');
+      _surroundEnabled = false;
+      _trackParams = const TrackSoundParams();
+      return await _applyAfChainNow(player, label: '$label·回退');
+    }
+    return false;
+  } catch (e) {
+    debugPrint('[af] 音频滤镜设置失败：$e');
+    return false;
+  }
+}
+
+/// 把一组 10 段增益挂到 mpv 上（与频谱段合并写入，见 [_applyAfChain]）。
+/// 成功返回 true，失败返回 false（**不抛**）。
 Future<bool> applyEqualizerGains(
   Player player,
   List<double> gains, {
   String label = '自定义',
 }) async {
-  final String af = equalizerAfValue(gains);
-  try {
-    final PlatformPlayer? platform = player.platform;
-    if (platform is! NativePlayer) {
-      debugPrint('[eq] 这个内核不支持均衡器（platform=${platform.runtimeType}）');
-      return false;
-    }
-    await platform.setProperty('af', af);
-    final String applied = await platform.getProperty('af');
-    debugPrint('[eq] 应用「$label」af="$af" 回读="$applied"');
-    // 关掉时 af 理应为空，不必校验（有些内核会回显原本的默认串）。
-    if (af.isNotEmpty && !applied.contains('equalizer')) return false;
-    return true;
-  } catch (e) {
-    debugPrint('[eq] 均衡器设置失败：$e');
-    return false;
-  }
+  _currentGains = List<double>.of(gains);
+  return _applyAfChain(player, label: label);
 }
 
 /// 把一个预设挂到 mpv 上（与自定义增益共用 [applyEqualizerGains]）。
 Future<bool> applyEqualizerPreset(Player player, EqualizerPreset preset) =>
     applyEqualizerGains(player, preset.gains, label: preset.label);
 
-/// 打开新文件后，按设置里记住的那一档重新挂一遍。
+/// 挂 / 摘频谱分析图。仅播放页非经典样式可见时挂，离开即摘：
+/// 分析图每秒约 500 行日志 + 16 路带通，挂着不用纯属耗电。
+///
+/// 状态先记下再写入：播放页可能在切歌打开完成前就要求挂图，
+/// 那时写进旧文件的 af 会被 loadfile 清掉，但状态已记，
+/// [reapplyStoredEqualizer] 在打开后整条重挂，不丢。
+Future<bool> setSpectrumEnabled(Player player, bool enabled) async {
+  if (_spectrumEnabled == enabled) return true;
+  _spectrumEnabled = enabled;
+  return _applyAfChain(player, label: enabled ? '挂频谱图' : '摘频谱图');
+}
+
+/// 打开新文件后，按设置里记住的那一档重新挂一遍（频谱开关一并重挂）。
 ///
 /// mpv 的 `af` 是"跟着当前文件走"的状态：loadfile 之后旧的滤镜链就没了，
 /// 所以每开一条都要重设一次，否则均衡器只在第一次播放时有效。
@@ -208,5 +356,41 @@ Future<void> reapplyStoredEqualizer(
   String presetId, {
   List<int> customGains = const <int>[],
 }) async {
-  await applyEqualizerPreset(player, equalizerPresetFor(presetId, customGains: customGains));
+  _currentGains = List<double>.of(
+    equalizerPresetFor(presetId, customGains: customGains).gains,
+  );
+  await _applyAfChain(player, label: '切歌重挂');
+}
+
+/// 设置 3D 环绕开关/强度/旋转速度（与频谱合并写入同一条 af；
+/// 与均衡器预设互斥，调用方选环绕时须先把预设落回「关」）。
+Future<bool> setSurround(
+  Player player, {
+  required bool enabled,
+  required double intensity,
+  double rotationHz = defaultSurroundRotationHz,
+}) async {
+  _surroundEnabled = enabled;
+  _surroundIntensity = intensity.clamp(0.0, 1.0);
+  _surroundRotationHz = rotationHz.clamp(0.0, maxSurroundRotationHz);
+  return _applyAfChain(player, label: enabled ? '3D环绕开' : '3D环绕关');
+}
+
+/// 应用当前音轨的独立旋转速度（切换音轨/调参时调用）。
+Future<bool> setTrackSoundParams(Player player, TrackSoundParams params) async {
+  _trackParams = params;
+  return _applyAfChain(player, label: '音轨旋转速度');
+}
+
+/// 切歌重挂时同步音效状态（不写 mpv，reapply 统一写）。
+void storeSoundEffectState({
+  required bool surroundEnabled,
+  required double surroundIntensity,
+  double surroundRotationHz = defaultSurroundRotationHz,
+  required TrackSoundParams trackParams,
+}) {
+  _surroundEnabled = surroundEnabled;
+  _surroundIntensity = surroundIntensity.clamp(0.0, 1.0);
+  _surroundRotationHz = surroundRotationHz.clamp(0.0, maxSurroundRotationHz);
+  _trackParams = trackParams;
 }

@@ -73,13 +73,15 @@ class FolderScanner {
     // 的正常文件批量标 missing、从列表消失。
     bool complete = true;
 
-    while (queue.isNotEmpty) {
+    // 队列用下标推进而不是 removeAt(0)（O(n²)，低危 bug 21）。
+    int queueIndex = 0;
+    while (queueIndex < queue.length) {
       if (isCancelled?.call() ?? false) {
         complete = false;
         break;
       }
 
-      final (String documentId, String parentPath) = queue.removeAt(0);
+      final (String documentId, String parentPath) = queue[queueIndex++];
       directoriesSeen++;
 
       List<SafEntry> children;
@@ -95,64 +97,90 @@ class FolderScanner {
         continue;
       }
 
+      // 先分拣子项：目录入队，媒体收集后有界并行读标签
+      // （此前逐个串行 await，大库扫描慢，低危 bug 21）。
+      final List<({SafEntry entry, String relative, MediaKind kind, String id})>
+          media = <({SafEntry entry, String relative, MediaKind kind, String id})>[];
       for (final SafEntry entry in children) {
         if (isCancelled?.call() ?? false) {
           complete = false;
           break;
         }
         filesSeen++;
-
-        final String relative = parentPath.isEmpty
-            ? entry.name
-            : '$parentPath/${entry.name}';
-
+        final String relative =
+            parentPath.isEmpty ? entry.name : '$parentPath/${entry.name}';
         if (entry.isDir) {
           queue.add((entry.documentId, relative));
           continue;
         }
-
         final MediaKind? kind = MediaTypes.kindOf(entry.name);
         if (kind == null) continue;
-
         mediaFound++;
         final String id = MediaRepository.stableIdFor(libraryId, relative);
         aliveIds.add(id);
+        media.add((entry: entry, relative: relative, kind: kind, id: id));
+      }
 
-        // 音频才去读标签：视频容器里没有可用的专辑/艺术家信息，
-        // 而每个文件都要 open fd + 解析头部，不该给视频付这个代价。
-        AudioTags? tags;
-        if (kind == MediaKind.audio) {
-          tags = await _readTags(
-            treeUri: treeUri,
-            documentId: entry.documentId,
-          );
+      // 音频才读标签：视频容器里没有可用的专辑/艺术家信息，
+      // 而每个文件都要 open fd + 解析头部，不该给视频付这个代价。
+      // 4 路并行，结果按原顺序对位。
+      final List<AudioTags?> tagsByIndex =
+          List<AudioTags?>.filled(media.length, null);
+      final List<int> audioIndexes = <int>[
+        for (int i = 0; i < media.length; i++)
+          if (media[i].kind == MediaKind.audio) i,
+      ];
+      const int tagConcurrency = 4;
+      for (int start = 0;
+          start < audioIndexes.length;
+          start += tagConcurrency) {
+        if (isCancelled?.call() ?? false) {
+          complete = false;
+          break;
         }
+        final List<int> chunk = audioIndexes.sublist(
+          start,
+          start + tagConcurrency > audioIndexes.length
+              ? audioIndexes.length
+              : start + tagConcurrency,
+        );
+        final List<AudioTags?> results = await Future.wait(<Future<AudioTags?>>[
+          for (final int i in chunk)
+            _readTags(treeUri: treeUri, documentId: media[i].entry.documentId),
+        ]);
+        for (int j = 0; j < chunk.length; j++) {
+          tagsByIndex[chunk[j]] = results[j];
+        }
+      }
 
+      for (int i = 0; i < media.length; i++) {
+        final ({SafEntry entry, String relative, MediaKind kind, String id}) m =
+            media[i];
+        final AudioTags? tags = tagsByIndex[i];
         pending.add(
           MediaItemsCompanion.insert(
-            id: id,
+            id: m.id,
             libraryId: libraryId,
-            path: relative,
-            docId: Value<String?>(entry.documentId),
-            title: tags?.title ?? MediaTypes.titleOf(entry.name),
-            kind: kind,
-            ext: entry.ext,
-            size: entry.size,
-            mtimeMs: entry.mtimeMs,
+            path: m.relative,
+            docId: Value<String?>(m.entry.documentId),
+            title: tags?.title ?? MediaTypes.titleOf(m.entry.name),
+            kind: m.kind,
+            ext: m.entry.ext,
+            size: m.entry.size,
+            mtimeMs: m.entry.mtimeMs,
             durationMs: Value<int>(tags?.durationMs ?? 0),
             album: Value<String?>(tags?.album),
             artist: Value<String?>(tags?.artist),
             genre: Value<String?>(tags?.genre),
             year: Value<int?>(tags?.year),
             trackNo: Value<int?>(tags?.trackNo),
-            fingerprint: '${entry.size}-${entry.mtimeMs}',
+            fingerprint: '${m.entry.size}-${m.entry.mtimeMs}',
             addedAt: DateTime.now(),
             // 文件这次扫到了就不是缺失：显式清 missingAt，否则曾被标
             // missing 的条目重扫成功也永远被过滤隐藏。
             missingAt: const Value<DateTime?>(null),
           ),
         );
-
         if (pending.length >= _batchSize) {
           await _repo.upsertScanned(pending);
           written += pending.length;
@@ -177,7 +205,9 @@ class FolderScanner {
 
     // 仅完整扫描才判定缺失（见 complete 的说明）；取消/局部失败时已
     // 写入的条目照常保留，只是这次不标任何文件 missing。
-    if (complete && written > 0) {
+    // 完整扫描但一个文件都没扫到（目录被清空）也要标：此前
+    // written > 0 的附加条件会让整库删空后条目永远留着。
+    if (complete) {
       await _repo.markMissing(libraryId: libraryId, aliveIds: aliveIds);
     }
 

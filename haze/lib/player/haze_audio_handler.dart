@@ -15,6 +15,9 @@ abstract interface class HazePlaybackBridge {
   Future<void> bridgeNext();
   Future<void> bridgePrevious();
   Future<void> bridgeStop();
+
+  /// 用户从最近任务划掉 App：立即保存进度（尽力而为，见控制器实现）。
+  Future<void> bridgeTaskRemoved();
 }
 
 /// 媒体会话 + 常驻通知。
@@ -59,6 +62,15 @@ class HazeAudioHandler extends BaseAudioHandler {
       playing: false,
     ));
     await super.stop();
+  }
+
+  /// 划掉最近任务：audio_service 前台服务收到 onTaskRemoved 后转发到这里。
+  /// 先让控制器把进度落库+快照同步落盘，再停服务。进程随后可能被系统
+  /// 回收，所以保存必须排在 stop 之前且有超时上限（控制器内处理）。
+  @override
+  Future<void> onTaskRemoved() async {
+    await _bridge?.bridgeTaskRemoved();
+    await super.onTaskRemoved();
   }
 
   // ---------------------------------------------------------------- 应用 → 系统
